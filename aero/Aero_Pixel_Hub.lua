@@ -1,4 +1,4 @@
--- Aero Pixel Hub 2.2.0
+-- Aero Pixel Hub 2.3.0
 -- Source evidence from client dumps of place versions 941 and 947.
 -- No offsets, signatures or guessed remote names are used.
 -- BEGIN ENGINE: isolated from rendering for repeatable tests.
@@ -384,7 +384,7 @@ for _,name in ipairs({'AeroPixelHub_v1','AeroPlayerESP_v1','AeroPixelHub_v2'}) d
     end
 end
 local gui=Instance.new('ScreenGui')
-gui.Name='AeroPixelHub_v2'; gui.ResetOnSpawn=false; gui.DisplayOrder=120; gui.Parent=pg
+gui.Name='AeroPixelHub_v2'; gui.ResetOnSpawn=false; gui.DisplayOrder=120; gui.ZIndexBehavior=Enum.ZIndexBehavior.Global; gui.Parent=pg
 local alive=true
 local engine,modules
 local connections,cleanup={},{}
@@ -395,38 +395,61 @@ local function make(class,parent,props)
     local o=Instance.new(class); for k,v in pairs(props or {}) do o[k]=v end; o.Parent=parent; return o
 end
 local function round(o,r) make('UICorner',o,{CornerRadius=UDim.new(0,r or 12)}) end
-local C={bg=Color3.fromRGB(18,20,32),card=Color3.fromRGB(31,34,51),accent=Color3.fromRGB(151,115,255),
-    text=Color3.fromRGB(240,242,255),muted=Color3.fromRGB(154,163,190),red=Color3.fromRGB(255,127,147)}
+local C={bg=Color3.fromRGB(9,13,24),card=Color3.fromRGB(20,28,44),accent=Color3.fromRGB(73,210,226),
+    text=Color3.fromRGB(236,244,252),muted=Color3.fromRGB(139,158,180),red=Color3.fromRGB(251,110,133),
+    green=Color3.fromRGB(113,223,162),line=Color3.fromRGB(36,48,67),nav=Color3.fromRGB(14,20,34)}
 local function label(parent,value,pos,size,textSize,color)
-    return make('TextLabel',parent,{Text=value,Position=pos,Size=size,TextSize=textSize or 13,
-        TextColor3=color or C.text,Font=Enum.Font.Gotham,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left})
+    return make('TextLabel',parent,{Text=value,Position=pos,Size=size,TextSize=textSize or 14,
+        TextColor3=color or C.text,Font=Enum.Font.Gotham,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,
+        TextTruncate=Enum.TextTruncate.AtEnd})
 end
 local function button(parent,value,pos,size)
-    local b=make('TextButton',parent,{Text=value,Position=pos,Size=size,Font=Enum.Font.GothamBold,TextSize=12,
-        TextColor3=C.text,BackgroundColor3=C.card,BorderSizePixel=0}); round(b,10); return b
+    local b=make('TextButton',parent,{Text=value,Position=pos,Size=size,Font=Enum.Font.GothamMedium,TextSize=13,
+        TextColor3=C.text,BackgroundColor3=C.line,BorderSizePixel=0,AutoButtonColor=true,TextTruncate=Enum.TextTruncate.AtEnd})
+    round(b,10); return b
 end
-local host=make('Frame',gui,{BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
-local panel=make('Frame',host,{Name='Panel',Size=UDim2.fromOffset(480,500),BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true})
+local host=make('Frame',gui,{Name='Interface',BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
+local panel=make('Frame',host,{Name='Panel',Size=UDim2.fromOffset(740,540),BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true})
 round(panel,18)
-make('UIStroke',panel,{Color=Color3.fromRGB(74,64,105),Thickness=1})
-make('UIGradient',panel,{Color=ColorSequence.new(Color3.fromRGB(50,40,75),C.bg),Rotation=35})
+make('UIStroke',panel,{Color=C.line,Thickness=1})
 local scale=make('UIScale',panel,{Scale=1})
-local header=make('Frame',panel,{Size=UDim2.fromOffset(350,68),BackgroundTransparency=1,Active=true})
-local title=label(header,'AERO / PIXEL',UDim2.fromOffset(20,10),UDim2.fromOffset(320,30),24); title.Font=Enum.Font.GothamBold
-label(header,'GAME ADAPTER 2.2  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
-local mini=button(panel,'−',UDim2.fromOffset(372,18),UDim2.fromOffset(38,38))
-local close=button(panel,'×',UDim2.fromOffset(420,18),UDim2.fromOffset(38,38))
-local bubble=button(host,'AERO',UDim2.fromOffset(12,90),UDim2.fromOffset(76,46)); bubble.Visible=false
-local status=label(panel,'Загрузка интерфейса…',UDim2.new(0,20,1,-39),UDim2.new(1,-40,0,30),10,C.muted)
-status.TextWrapped=true
-local function notify(s) if alive then status.Text=tostring(s) end end
+local header=make('Frame',panel,{Name='DragHandle',Size=UDim2.new(1,-114,0,68),BackgroundTransparency=1,Active=true})
+local logo=make('Frame',header,{Position=UDim2.fromOffset(18,17),Size=UDim2.fromOffset(34,34),BackgroundColor3=C.accent,BorderSizePixel=0})
+round(logo,10)
+local logoText=label(logo,'A',UDim2.fromOffset(0,0),UDim2.fromScale(1,1),23,C.bg)
+logoText.Font=Enum.Font.GothamBold; logoText.TextXAlignment=Enum.TextXAlignment.Center
+local title=label(header,'AERO',UDim2.fromOffset(64,14),UDim2.new(1,-72,0,27),23)
+title.Font=Enum.Font.GothamBold
+label(header,'PIXEL LEGENDS',UDim2.fromOffset(65,42),UDim2.new(1,-74,0,16),10,C.muted)
+local mini=button(panel,'−',UDim2.new(1,-102,0,18),UDim2.fromOffset(38,38))
+local close=button(panel,'×',UDim2.new(1,-56,0,18),UDim2.fromOffset(38,38)); close.TextColor3=C.red
+local bubble=button(host,'AERO',UDim2.fromOffset(12,90),UDim2.fromOffset(78,46)); bubble.Visible=false
+make('UIStroke',bubble,{Color=C.accent,Thickness=1})
+local footer=make('Frame',panel,{Position=UDim2.new(0,0,1,-66),Size=UDim2.new(1,0,0,66),BackgroundColor3=C.nav,BorderSizePixel=0})
+local status=label(footer,'Подключение…',UDim2.fromOffset(18,12),UDim2.new(1,-174,0,19),12,C.text)
+local activity=label(footer,'Все действия выключены',UDim2.fromOffset(18,35),UDim2.new(1,-174,0,16),10,C.muted)
+local globalStop=button(footer,'Остановить всё',UDim2.new(1,-150,0,12),UDim2.fromOffset(132,42))
+globalStop.BackgroundColor3=Color3.fromRGB(57,29,42); globalStop.TextColor3=C.red
+footer.ZIndex=40; status.ZIndex=41; activity.ZIndex=41; globalStop.ZIndex=50
+local userScale,opacity,fit=100,0,nil
+local refreshVisuals=function() end
+local messages={}
+local function notify(s)
+    if alive then
+        local text=tostring(s)
+        status.Text=text; status:SetAttribute('LastMessage',text)
+        if messages[#messages]~=text then messages[#messages+1]=text end
+        if #messages>50 then table.remove(messages,1) end
+    end
+end
 local function execute(fn)
     task.spawn(function()
         local ok,result=pcall(fn)
         if not ok then notify(result) elseif result~=nil then notify(result) end
+        refreshVisuals()
     end)
 end
-local function ready() assert(engine,'Адаптер ещё не готов'); return engine end
+local function ready() assert(engine,'Дождись загрузки данных игры'); return engine end
 local function shutdown()
     if not alive then return end
     if engine then pcall(function() engine:close() end) end
@@ -440,41 +463,191 @@ on(gui.Destroying,shutdown)
 on(close.Activated,shutdown)
 on(mini.Activated,function() panel.Visible=false; bubble.Visible=true end)
 on(bubble.Activated,function() panel.Visible=true; bubble.Visible=false end)
-local pages,tabs={},{}
-local tabbar=make('Frame',panel,{Position=UDim2.fromOffset(16,80),Size=UDim2.new(1,-32,0,40),BackgroundTransparency=1})
-for i,name in ipairs({'Бой','Герои','Награды','Статистика','Настройки'}) do
+on(globalStop.Activated,function() execute(function() ready():stop() end) end)
+local pages,tabs,counts,entries,rowLayouts={},{},{},{},{}
+local names={'Бой','Герои','Награды','Статистика','Настройки'}
+local descriptions={'Сюжет и автоматические бои','Призывы, команда и улучшения','Ежедневные и офлайн-награды','Результаты текущей сессии','Внешний вид и параметры хаба'}
+local sidebar=make('Frame',panel,{Name='Navigation',BackgroundColor3=C.nav,BorderSizePixel=0})
+round(sidebar,13)
+local navCaption=label(sidebar,'РАЗДЕЛЫ',UDim2.fromOffset(14,12),UDim2.new(1,-28,0,18),10,C.muted)
+local navScroll=make('ScrollingFrame',sidebar,{Name='NavigationScroll',BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,260),ScrollBarThickness=0,ScrollingDirection=Enum.ScrollingDirection.Y})
+local navPadding={}
+local logButton=button(sidebar,'Журнал',UDim2.new(0,8,1,-49),UDim2.new(1,-16,0,38))
+local content=make('Frame',panel,{Name='Content',BackgroundTransparency=1})
+local pageTitle=label(content,names[1],UDim2.fromOffset(0,0),UDim2.new(0.45,-8,0,32),21)
+pageTitle.Font=Enum.Font.GothamBold
+local search=make('TextBox',content,{Name='FeatureSearch',Position=UDim2.new(0.46,0,0,0),Size=UDim2.new(0.54,0,0,36),
+    Text='',PlaceholderText='Поиск функций',PlaceholderColor3=C.muted,TextColor3=C.text,TextSize=13,Font=Enum.Font.Gotham,
+    BackgroundColor3=C.card,BorderSizePixel=0,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left})
+round(search,10)
+make('UIPadding',search,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,40)})
+local searchClear=button(content,'×',UDim2.new(1,-32,0,4),UDim2.fromOffset(28,28))
+searchClear.Name='ClearSearch'; searchClear.Visible=false; searchClear.BackgroundTransparency=1; searchClear.TextColor3=C.muted
+local pageHint=label(content,descriptions[1],UDim2.fromOffset(0,39),UDim2.new(1,0,0,20),11,C.muted)
+local emptyLabel=label(content,'Ничего не найдено',UDim2.fromOffset(0,92),UDim2.new(1,0,0,32),14,C.muted)
+emptyLabel.Visible=false; emptyLabel.TextXAlignment=Enum.TextXAlignment.Center
+local selectedPage,query,compact=1,'',false
+local function plainTitle(value) return (tostring(value):gsub('^%d+%s*·%s*','')) end
+local lowerRussian={['А']='а',['Б']='б',['В']='в',['Г']='г',['Д']='д',['Е']='е',['Ё']='ё',['Ж']='ж',['З']='з',['И']='и',['Й']='й',['К']='к',['Л']='л',['М']='м',['Н']='н',['О']='о',['П']='п',['Р']='р',['С']='с',['Т']='т',['У']='у',['Ф']='ф',['Х']='х',['Ц']='ц',['Ч']='ч',['Ш']='ш',['Щ']='щ',['Ъ']='ъ',['Ы']='ы',['Ь']='ь',['Э']='э',['Ю']='ю',['Я']='я'}
+local function normalize(value)
+    local text=tostring(value):lower()
+    for upper,lower in pairs(lowerRussian) do text=text:gsub(upper,lower) end
+    return text
+end
+local function selectPage(index)
+    selectedPage=index; pageTitle.Text=names[index]
+    for j,p in ipairs(pages) do
+        p.Visible=j==index
+        tabs[j].BackgroundColor3=j==index and Color3.fromRGB(25,63,75) or C.nav
+        tabs[j].TextColor3=j==index and C.accent or C.muted
+    end
+end
+local function filterRows()
+    searchClear.Visible=query~=''
+    local results={0,0,0,0,0}
+    for _,entry in ipairs(entries) do
+        local matches=query=='' or normalize(entry.search):find(query,1,true)~=nil
+        entry.row.Visible=matches
+        if matches then results[entry.page]=results[entry.page]+1 end
+    end
+    if query~='' and results[selectedPage]==0 then
+        for i,n in ipairs(results) do if n>0 then selectPage(i); break end end
+    end
+    for i,n in ipairs(results) do counts[i].Text=tostring(n); counts[i].Visible=not compact end
+    pageHint.Text=query=='' and descriptions[selectedPage] or ('Совпадений в разделе / '..results[selectedPage])
+    emptyLabel.Visible=results[selectedPage]==0
+end
+for i,name in ipairs(names) do
     local index=i
-    tabs[i]=button(tabbar,name,UDim2.new((i-1)/5,2,0,0),UDim2.new(1/5,-4,1,0))
-    pages[i]=make('ScrollingFrame',panel,{Name='Page'..i,Position=UDim2.fromOffset(16,132),Size=UDim2.new(1,-32,1,-188),
+    tabs[i]=button(navScroll,name,UDim2.fromOffset(8,(i-1)*52),UDim2.new(1,-16,0,44))
+    tabs[i].TextXAlignment=Enum.TextXAlignment.Left
+    navPadding[i]=make('UIPadding',tabs[i],{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,26)})
+    counts[i]=label(tabs[i],'0',UDim2.new(1,-28,0,0),UDim2.fromOffset(20,44),10,C.muted)
+    counts[i].TextXAlignment=Enum.TextXAlignment.Center
+    pages[i]=make('ScrollingFrame',content,{Name='Page'..i,Position=UDim2.fromOffset(0,70),Size=UDim2.new(1,0,1,-70),
         BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
         ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=C.accent,Visible=i==1})
     make('UIListLayout',pages[i],{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
-    make('UIPadding',pages[i],{PaddingRight=UDim.new(0,6),PaddingBottom=UDim.new(0,6)})
-    tabs[i].BackgroundColor3=i==1 and C.accent or C.card
-    on(tabs[i].Activated,function()
-        for j,p in ipairs(pages) do p.Visible=j==index; tabs[j].BackgroundColor3=j==index and C.accent or C.card end
-    end)
+    make('UIPadding',pages[i],{PaddingRight=UDim.new(0,7),PaddingBottom=UDim.new(0,6)})
+    on(tabs[i].Activated,function() selectPage(index); filterRows() end)
 end
+selectPage(1)
+on(searchClear.Activated,function() search.Text='' end)
+on(search:GetPropertyChangedSignal('Text'),function()
+    query=normalize(search.Text):gsub('^%s+',''):gsub('%s+$','')
+    filterRows()
+end)
+local logOverlay=make('Frame',panel,{Name='LogOverlay',Size=UDim2.new(1,0,1,-66),BackgroundColor3=C.bg,BackgroundTransparency=0.08,ZIndex=20,Visible=false,Active=true})
+local logCard=make('Frame',logOverlay,{Position=UDim2.fromOffset(16,16),Size=UDim2.new(1,-32,1,-32),BackgroundColor3=C.nav,BorderSizePixel=0,ZIndex=21})
+round(logCard,14)
+local logTitle=label(logCard,'Журнал событий',UDim2.fromOffset(16,12),UDim2.new(1,-80,0,28),18); logTitle.ZIndex=22
+local logClose=button(logCard,'×',UDim2.new(1,-52,0,10),UDim2.fromOffset(38,38)); logClose.ZIndex=22
+local logScroll=make('ScrollingFrame',logCard,{Position=UDim2.fromOffset(16,62),Size=UDim2.new(1,-32,1,-78),BackgroundTransparency=1,
+    BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ZIndex=22})
+local logText=label(logScroll,'Событий пока нет',UDim2.fromOffset(0,0),UDim2.new(1,-10,0,0),12,C.muted)
+logText.AutomaticSize=Enum.AutomaticSize.Y; logText.TextWrapped=true; logText.TextTruncate=Enum.TextTruncate.None
+logText.TextYAlignment=Enum.TextYAlignment.Top; logText.ZIndex=23
+on(logButton.Activated,function()
+    local items=messages
+    logText.Text=#items>0 and table.concat(items,'\n\n') or status.Text
+    logOverlay.Visible=true
+end)
+on(logClose.Activated,function() logOverlay.Visible=false end)
+local picker=make('Frame',panel,{Name='SelectionOverlay',Size=UDim2.new(1,0,1,-66),BackgroundColor3=C.bg,BackgroundTransparency=0.05,ZIndex=30,Visible=false,Active=true})
+local pickerCard=make('Frame',picker,{Position=UDim2.fromOffset(16,16),Size=UDim2.new(1,-32,1,-32),BackgroundColor3=C.nav,BorderSizePixel=0,ZIndex=31})
+round(pickerCard,14)
+local pickerTitle=label(pickerCard,'Выбор',UDim2.fromOffset(16,12),UDim2.new(1,-80,0,28),18); pickerTitle.ZIndex=32
+local pickerClose=button(pickerCard,'×',UDim2.new(1,-52,0,10),UDim2.fromOffset(38,38)); pickerClose.ZIndex=32
+local pickerSearch=make('TextBox',pickerCard,{Name='SelectionSearch',Position=UDim2.fromOffset(16,56),Size=UDim2.new(1,-32,0,40),
+    BackgroundColor3=C.card,BorderSizePixel=0,Text='',PlaceholderText='Поиск по имени или ID',PlaceholderColor3=C.muted,
+    Font=Enum.Font.Gotham,TextSize=14,TextColor3=C.text,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=32})
+round(pickerSearch,9)
+make('UIPadding',pickerSearch,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,10)})
+local pickerList=make('ScrollingFrame',pickerCard,{Name='SelectionList',Position=UDim2.fromOffset(16,110),Size=UDim2.new(1,-32,1,-126),
+    BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ZIndex=32})
+make('UIListLayout',pickerList,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
+make('UIPadding',pickerList,{PaddingRight=UDim.new(0,6)})
+local choiceItems,choiceConnections={},{}
+local pickerEmpty=label(pickerCard,'Нет совпадений',UDim2.fromOffset(16,120),UDim2.new(1,-32,0,26),14,C.muted)
+pickerEmpty.TextXAlignment=Enum.TextXAlignment.Center; pickerEmpty.ZIndex=33; pickerEmpty.Visible=false
+local function clearChoices()
+    for _,connection in ipairs(choiceConnections) do connection:Disconnect() end
+    for _,item in ipairs(choiceItems) do item.button:Destroy() end
+    choiceItems,choiceConnections={},{}
+end
+cleanup[#cleanup+1]=clearChoices
+local function filterChoices()
+    local q=normalize(pickerSearch.Text):gsub('^%s+',''):gsub('%s+$','')
+    local found=0
+    for _,item in ipairs(choiceItems) do
+        item.button.Visible=q=='' or normalize(item.name):find(q,1,true)~=nil
+        if item.button.Visible then found=found+1 end
+    end
+    pickerEmpty.Visible=found==0
+end
+on(pickerSearch:GetPropertyChangedSignal('Text'),filterChoices)
+on(pickerClose.Activated,function() picker.Visible=false end)
+local function choose(title,options,current,apply)
+    clearChoices()
+    pickerTitle.Text=title; pickerSearch.Text=''; logOverlay.Visible=false
+    pickerList.CanvasPosition=Vector2.new(0,0)
+    for index,option in ipairs(options) do
+        local value,display=option.value,option.label
+        local b=button(pickerList,display,UDim2.fromOffset(0,0),UDim2.new(1,0,0,46))
+        b.Name='Choice'..index; b.LayoutOrder=index; b.ZIndex=33
+        b:SetAttribute('Value',value)
+        b.TextXAlignment=Enum.TextXAlignment.Left
+        make('UIPadding',b,{PaddingLeft=UDim.new(0,14),PaddingRight=UDim.new(0,12)})
+        if value==current then b.BackgroundColor3=C.accent; b.TextColor3=C.bg end
+        choiceItems[#choiceItems+1]={button=b,name=display..' '..tostring(value)}
+        choiceConnections[#choiceConnections+1]=b.Activated:Connect(function()
+            local ok,err=pcall(apply,value)
+            if ok then picker.Visible=false; notify('Выбрано / '..display) else notify(err) end
+            refreshVisuals()
+        end)
+    end
+    filterChoices(); picker.Visible=true
+end
+
 local order=0
-local function row(page,height)
+local function row(page,height,searchText)
     order=order+1
-    local r=make('Frame',pages[page],{Size=UDim2.new(1,0,0,height or 68),BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=order})
-    round(r,12); return r
+    local r=make('Frame',pages[page],{Name='Card'..order,Size=UDim2.new(1,0,0,height or 78),BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=order})
+    round(r,12)
+    make('UIStroke',r,{Name='CardBorder',Color=C.line,Thickness=1,Transparency=0.4})
+    entries[#entries+1]={row=r,page=page,search=searchText or ''}
+    return r
 end
-local function information(page,text,height)
-    local r=row(page,height or 72)
-    local l=label(r,text,UDim2.fromOffset(12,8),UDim2.new(1,-24,1,-16),11,C.muted)
-    l.TextWrapped=true; l.TextYAlignment=Enum.TextYAlignment.Top; r.ClipsDescendants=true
+local function information(page,value,height)
+    local r=row(page,height or 76,value)
+    local l=label(r,value,UDim2.fromOffset(14,12),UDim2.new(1,-28,1,-24),12,C.muted)
+    l.TextWrapped=true; l.TextYAlignment=Enum.TextYAlignment.Top; l.TextTruncate=Enum.TextTruncate.AtEnd; r.ClipsDescendants=true
     return l
 end
 local paints={}
 local configFields={}
+local jobNames={['Автопризыв x1']='summon',['Прокачка XP-свитками']='xp',['Улучшать дубликатами']='dupe',
+    ['Автопереброс crest']='crest',['Ежедневная награда']='daily',['Задания и достижения']='quests',
+    ['Автосбор офлайн']='offline',['Гильдейская отметка']='guild',['Гильдейский пропуск']='guildpass'}
 local function action(page,title,desc,caption,fn)
-    local r=row(page)
-    label(r,title,UDim2.fromOffset(12,8),UDim2.new(1,-137,0,23),13)
-    local d=label(r,desc,UDim2.fromOffset(12,33),UDim2.new(1,-137,0,27),9,C.muted); d.TextWrapped=true
-    local b=button(r,caption,UDim2.new(1,-118,0,12),UDim2.fromOffset(106,42))
+    title=plainTitle(title)
+    local r=row(page,78,title..' '..desc..' '..caption)
+    local heading=label(r,title,UDim2.fromOffset(14,12),UDim2.new(1,-168,0,23),14)
+    heading.Font=Enum.Font.GothamMedium
+    local description=label(r,desc,UDim2.fromOffset(14,38),UDim2.new(1,-168,0,29),11,C.muted); description.TextWrapped=true
+    local b=button(r,caption,UDim2.new(1,-144,0,17),UDim2.fromOffset(130,44))
+    local job=caption=='Старт/стоп' and jobNames[title] or nil
     local inflight=false
+    local function paint()
+        if job then
+            local active=engine and engine.jobs[job]~=nil
+            b.Text=active and 'Остановить' or 'Запустить'
+            b.TextColor3=active and C.bg or C.accent
+            b.BackgroundColor3=active and C.accent or Color3.fromRGB(26,56,69)
+            r:FindFirstChild('CardBorder').Color=active and C.accent or C.line
+        end
+    end
+    paints[#paints+1]=paint; paint()
     on(b.Activated,function()
         if inflight then return end
         inflight=true
@@ -482,27 +655,58 @@ local function action(page,title,desc,caption,fn)
             local ok,result=pcall(fn)
             inflight=false
             if not ok then notify(result) elseif result~=nil then notify(result) end
+            refreshVisuals()
         end)
     end)
+    rowLayouts[#rowLayouts+1]=function(small)
+        r.Size=UDim2.new(1,0,0,small and 120 or 78)
+        heading.Size=UDim2.new(1,small and -28 or -168,0,23)
+        description.Size=UDim2.new(1,small and -28 or -168,0,29)
+        b.Position=small and UDim2.new(1,-144,0,68) or UDim2.new(1,-144,0,17)
+    end
     return b
 end
 local function toggle(page,title,desc,get,set)
-    local b=action(page,title,desc,'ВЫКЛ',function() set(not get()) end)
+    title=plainTitle(title)
+    local r=row(page,78,title..' '..desc)
+    local heading=label(r,title,UDim2.fromOffset(14,12),UDim2.new(1,-113,0,23),14)
+    local description=label(r,desc,UDim2.fromOffset(14,38),UDim2.new(1,-113,0,29),11,C.muted); description.TextWrapped=true
+    local b=button(r,'',UDim2.new(1,-76,0,23),UDim2.fromOffset(60,32)); round(b,16)
+    local knob=make('Frame',b,{Size=UDim2.fromOffset(24,24),Position=UDim2.fromOffset(4,4),BackgroundColor3=C.text,BorderSizePixel=0}); round(knob,12)
     local function paint()
-        local ok,value=pcall(get)
-        b.Text=ok and value and 'ВКЛ' or 'ВЫКЛ'
-        b.BackgroundColor3=ok and value and C.accent or Color3.fromRGB(52,56,77)
+        local ok,value=pcall(get); value=ok and value
+        b.BackgroundColor3=value and C.accent or Color3.fromRGB(58,68,85)
+        knob.Position=UDim2.fromOffset(value and 32 or 4,4)
+        knob.BackgroundColor3=value and C.bg or C.text
     end
     paints[#paints+1]=paint; paint()
+    on(b.Activated,function() execute(function() set(not get()) end) end)
+    rowLayouts[#rowLayouts+1]=function(small)
+        r.Size=UDim2.new(1,0,0,small and 112 or 78)
+        heading.Size=UDim2.new(1,small and -28 or -113,0,23)
+        description.Size=UDim2.new(1,small and -28 or -113,0,29)
+        b.Position=small and UDim2.new(1,-76,0,72) or UDim2.new(1,-76,0,23)
+    end
     return b
 end
 local function field(page,title,default,apply)
-    local r=row(page,80)
-    label(r,title,UDim2.fromOffset(12,6),UDim2.new(1,-24,0,23),12)
-    local box=make('TextBox',r,{Text=tostring(default),ClearTextOnFocus=false,Position=UDim2.fromOffset(12,34),Size=UDim2.new(1,-24,0,34),
-        BackgroundColor3=C.bg,TextColor3=C.text,Font=Enum.Font.Code,TextSize=12,BorderSizePixel=0,TextTruncate=Enum.TextTruncate.AtEnd})
-    round(box,8)
-    on(box.FocusLost,function() execute(function() apply(box.Text) end) end)
+    title=plainTitle(title)
+    local r=row(page,96,title)
+    label(r,title,UDim2.fromOffset(14,9),UDim2.new(1,-28,0,26),13)
+    local box=make('TextBox',r,{Text=tostring(default),ClearTextOnFocus=false,Position=UDim2.fromOffset(14,43),Size=UDim2.new(1,-28,0,40),
+        BackgroundColor3=C.bg,TextColor3=C.text,Font=Enum.Font.GothamMedium,TextSize=14,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Left})
+    round(box,9)
+    make('UIPadding',box,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,10)})
+    local border=make('UIStroke',box,{Color=C.line,Thickness=1})
+    on(box.Focused,function() border.Color=C.accent end)
+    on(box.FocusLost,function()
+        task.spawn(function()
+            local ok,result=pcall(apply,box.Text)
+            border.Color=ok and C.line or C.red
+            if not ok then notify(result) elseif result~=nil then notify(result) end
+            refreshVisuals()
+        end)
+    end)
     return box
 end
 local function numeric(page,title,key,value,low,high)
@@ -513,27 +717,42 @@ local function numeric(page,title,key,value,low,high)
     configFields[key]=box
     return box
 end
-information(1,'Автодействия выключены при запуске. Используются игровые интерфейсы из дампов, без firesignal и выбора кнопок.',70)
-action(1,'01 · Повтор этапа','Встроенный storyAuto = repeat','Повтор',function() ready():story('repeat') end)
-action(1,'02 · Следующий этап','Встроенный сюжетный авторежим','Автопроход',function() ready():story(true) end)
-action(1,'Отключить авторежим','Команда storyAuto = false','Выключить',function() ready():story(false) end)
-toggle(1,'03 · Повтор после поражения','Только событие storyend',function() return engine and engine.cfg.retries end,function(v) ready().cfg.retries=v end)
+refreshVisuals=function()
+    if not alive then return end
+    local count=0
+    if engine then for _ in pairs(engine.jobs) do count=count+1 end end
+    activity.Text=engine and (count>0 and ('Активных действий / '..count) or 'Все действия выключены') or 'Подключение к игре'
+    activity.TextColor3=count>0 and C.green or C.muted
+    for _,paint in ipairs(paints) do paint() end
+end
+information(1,'Выбери нужное действие и нажми «Запустить». Активные действия подсвечены. Общая остановка всегда внизу окна.',70)
+action(1,'01 · Повтор этапа','Повторять текущий сюжетный этап','Повтор',function() ready():story('repeat') end)
+action(1,'02 · Следующий этап','Переходить к следующему открытому этапу','Автопроход',function() ready():story(true) end)
+action(1,'Отключить авторежим','Остановить сюжетный авторежим','Выключить',function() ready():story(false) end)
+toggle(1,'03 · Повтор после поражения','Автоматически повторить проигранный сюжетный бой',function() return engine and engine.cfg.retries end,function(v) ready().cfg.retries=v end)
 numeric(1,'04 · Остановить после побед в этой сессии, 0 = выкл','winLimit',0,0,10000)
 local stageBox=numeric(1,'05 · Номер сюжетного этапа','stage',1,1,10000)
 local diffBox=numeric(1,'Сложность сюжета','difficulty',1,1,20)
 action(1,'Запустить выбранный этап','Проверяет открытие этапа','Начать',function() ready():startStage(); return 'Сервер принял запуск этапа' end)
-action(1,'Первый непройденный','Определяется Shared.Story.Continue','Продолжить',function() ready():continueStory(); stageBox.Text=tostring(engine.cfg.stage); diffBox.Text=tostring(engine.cfg.difficulty) end)
+action(1,'Первый непройденный','Найти первый непройденный этап','Продолжить',function() ready():continueStory(); stageBox.Text=tostring(engine.cfg.stage); diffBox.Text=tostring(engine.cfg.difficulty) end)
 local bannerButton
-bannerButton=action(2,'06 · Выбор баннера','Только действующие Defs.Banners','Выбрать',function()
-    local E=ready(); local live={}
-    for _,b in ipairs(modules.Defs.Banners) do if modules.Defs.BannerLive(b,modules.Clock.Now()) then live[#live+1]=b.id end end
-    assert(#live>0,'Нет доступных баннеров')
-    local index=1; for i,id in ipairs(live) do if id==E.cfg.banner then index=i%#live+1 end end
-    E.cfg.banner=live[index]; bannerButton.Text=E.cfg.banner; return 'Баннер / '..E.cfg.banner
+bannerButton=action(2,'06 · Выбор баннера','Выбрать доступный сейчас баннер','Выбрать',function()
+    local E=ready(); local options={}
+    for _,banner in ipairs(modules.Defs.Banners) do
+        if modules.Defs.BannerLive(banner,modules.Clock.Now()) then options[#options+1]={value=banner.id,label=banner.name or banner.id} end
+    end
+    assert(#options>0,'Нет доступных баннеров')
+    choose('Баннер призыва',options,E.cfg.banner,function(id) E.cfg.banner=id; bannerButton.Text=id end)
 end)
-action(2,'Автопризыв x1','Roll x1; текущий luck tier; есть бюджет','Старт/стоп',function() ready():begin('summon') end)
+action(2,'Автопризыв x1','По одному призыву с учётом бюджета','Старт/стоп',function() ready():begin('summon') end)
 local targetBox=field(2,'07 · Герой для остановки, внутренний ID','',function(s)
     assert(s=='' or modules.Defs.Chars[s],'Неизвестный ID героя'); ready().cfg.target=s
+end)
+action(2,'Выбрать цель призыва','Поиск по всем героям игры','Выбрать',function()
+    local E=ready(); local options={}
+    for key,char in pairs(modules.Defs.Chars) do options[#options+1]={value=key,label=(char.name or key)..'  /  '..key} end
+    table.sort(options,function(a,b) return a.label<b.label end)
+    choose('Цель призыва',options,E.cfg.target,function(key) E.cfg.target=key; targetBox.Text=key end)
 end)
 toggle(2,'Остановка по герою','Останавливается, если герой уже есть',function() return engine and engine.cfg.stopTarget end,function(v) ready().cfg.stopTarget=v end)
 numeric(2,'08 · Общий бюджет призывов, gems','summonBudget',1000,0,100000000)
@@ -541,49 +760,54 @@ numeric(2,'Минимальный остаток gems','gemFloor',0,0,100000000)
 local heroBox=field(2,'Герой для crests и улучшений, внутренний ID','',function(s)
     local E=ready(); assert(modules.Defs.Chars[s] and E:data().owned[s]~=nil,'Герой не найден в коллекции'); E.cfg.hero=s
 end)
-action(2,'Выбрать героя из коллекции','Листает твои ID героев','Следующий',function()
-    local E=ready(); local keys={}; for k in pairs(E:data().owned) do keys[#keys+1]=k end; table.sort(keys)
-    assert(#keys>0,'Коллекция пуста'); local i=1; for j,k in ipairs(keys) do if k==E.cfg.hero then i=j%#keys+1 end end
-    E.cfg.hero=keys[i]; heroBox.Text=keys[i]; return keys[i]..' / '..tostring(modules.Defs.Chars[keys[i]].name)
+action(2,'Выбрать героя из коллекции','Поиск по своей коллекции','Выбрать',function()
+    local E=ready(); local options={}
+    for key in pairs(E:data().owned) do
+        local char=modules.Defs.Chars[key]
+        options[#options+1]={value=key,label=(char and char.name or key)..'  /  '..key}
+    end
+    assert(#options>0,'Коллекция пуста')
+    table.sort(options,function(a,b) return a.label<b.label end)
+    choose('Твой герой',options,E.cfg.hero,function(key) E.cfg.hero=key; heroBox.Text=key end)
 end)
 action(2,'09 · Избранные герои','Локальный список хаба','Добавить',function() ready():wishlist() end)
 numeric(2,'10 · Слот команды','slot',1,1,20)
-action(2,'Сохранить текущую команду','Использует TeamSave','Сохранить',function() ready():saveTeam(); return 'Сохранение команды отправлено' end)
-action(2,'Применить слот','Использует TeamSlot','Применить',function() ready():loadTeam(); return 'Смена команды отправлена' end)
+action(2,'Сохранить текущую команду','Сохранить состав в выбранный слот','Сохранить',function() ready():saveTeam(); return 'Сохранение команды отправлено' end)
+action(2,'Применить слот','Переключиться на сохранённую команду','Применить',function() ready():loadTeam(); return 'Смена команды отправлена' end)
 local scrollButton
 scrollButton=action(2,'11 · Тип XP-свитка','Листает свитки, которые есть в сумке','Выбрать',function()
-    local E=ready(); local keys={}
+    local E=ready(); local options={}
     for _,scroll in ipairs(modules.Balance.Scrolls) do
-        if (tonumber((E:data().scrolls or {})[scroll.id]) or 0)>0 then keys[#keys+1]=scroll.id end
+        local amount=tonumber((E:data().scrolls or {})[scroll.id]) or 0
+        if amount>0 then options[#options+1]={value=scroll.id,label=(scroll.name or scroll.id)..'  /  '..amount} end
     end
-    assert(#keys>0,'В сумке нет XP-свитков')
-    local index=1; for i,id in ipairs(keys) do if id==E.cfg.scroll then index=i%#keys+1 end end
-    E.cfg.scroll=keys[index]; scrollButton.Text=keys[index]; return modules.Balance.ScrollById[keys[index]].name
+    assert(#options>0,'В сумке нет XP-свитков')
+    choose('XP-свитки',options,E.cfg.scroll,function(id) E.cfg.scroll=id; scrollButton.Text=id end)
 end)
 numeric(2,'Целевой уровень, 0 = максимум героя','levelTarget',0,0,10000)
 numeric(2,'12 · Бюджет XP-свитков за запуск','scrollBudget',20,0,1000000)
 numeric(2,'Минимальный остаток XP-свитков','scrollFloor',0,0,1000000)
 action(2,'Прокачка XP-свитками','По одному свитку до цели или лимита','Старт/стоп',function() ready():begin('xp') end)
-action(2,'Улучшать дубликатами','Level(dupe, hero). Не расходует XP-свитки','Старт/стоп',function() ready():begin('dupe') end)
+action(2,'Улучшать дубликатами','Повысить ранг за счёт дубликатов','Старт/стоп',function() ready():begin('dupe') end)
 numeric(2,'12 · Минимальный остаток crest tokens','tokenFloor',0,0,1000000)
 numeric(2,'Бюджет переброса crest tokens','crestBudget',20,0,1000000)
 local gearA=field(2,'13 · ID первого предмета','',function() end)
 local gearB=field(2,'ID второго предмета','',function() end)
 local comparison=information(2,'Сравнение появится здесь',100)
-action(2,'Сравнить снаряжение','Текст характеристик Equip.Text','Сравнить',function() comparison.Text=ready():compare(gearA.Text,gearB.Text) end)
+action(2,'Сравнить снаряжение','Показать характеристики двух предметов','Сравнить',function() comparison.Text=ready():compare(gearA.Text,gearB.Text) end)
 action(2,'Показать ID снаряжения','Первые 20 предметов твоей сумки','Показать',function()
     local keys={}; for k in pairs(ready():data().gear or {}) do keys[#keys+1]=tostring(k) end; table.sort(keys)
     local t={}; for i=1,math.min(20,#keys) do t[i]=keys[i] end; comparison.Text=table.concat(t,', ')
 end)
 numeric(2,'14 · Минимальная редкость crest, ID','rarity',1,1,20)
-action(2,'Автопереброс crest','Останавливается на hit, out или pending','Старт/стоп',function() ready():begin('crest') end)
+action(2,'Автопереброс crest','До нужной редкости или лимита токенов','Старт/стоп',function() ready():begin('crest') end)
 toggle(2,'15 · Готовность пробуждения','Уведомляет без расхода материалов',function() return engine and engine.cfg.awakeningNotice end,function(v) ready().cfg.awakeningNotice=v end)
-action(2,'Пробудить выбранного героя','Проверяет Defs.CanAwaken, тратит материалы','Пробудить',function() ready():awaken(); return 'Сервер подтвердил пробуждение' end)
+action(2,'Пробудить выбранного героя','Пробуждение расходует игровые материалы','Пробудить',function() ready():awaken(); return 'Сервер подтвердил пробуждение' end)
 action(3,'16 · Ежедневная награда','Проверка готовности раз в 60 секунд','Старт/стоп',function() ready():begin('daily') end)
-action(3,'17 · Задания и достижения','Claim(all) при готовности','Старт/стоп',function() ready():begin('quests') end)
-action(3,'18 · Автосбор офлайн','Одна кнопка; проверка реплики; нужен firesignal','Старт/стоп',function() ready():begin('offline') end)
+action(3,'17 · Задания и достижения','Забирать доступные награды заданий','Старт/стоп',function() ready():begin('quests') end)
+action(3,'18 · Автосбор офлайн','Получать ожидающую офлайн-награду','Старт/стоп',function() ready():begin('offline') end)
 information(3,'Офлайн-сбор ищет CLAIM/COLLECT в открытом игровом окне. Если кнопка не найдена или неоднозначна, цикл отключается.',66)
-action(3,'Показать офлайн-награду','Открывает игровое окно Menus.Offline','Открыть',function()
+action(3,'Показать офлайн-награду','Показать окно офлайн-награды игры','Открыть',function()
     assert(ready():data().offline,'В данных игрока нет ожидающей офлайн-награды')
     local root=RS:FindFirstChild('Client'); local screens=root and root:FindFirstChild('Screens')
     assert(screens,'Нет модуля Screens')
@@ -591,11 +815,11 @@ action(3,'Показать офлайн-награду','Открывает иг
     local menus=api.Use('Menus'); assert(type(menus)=='table' and type(menus.Offline)=='function','Menus.Offline недоступен')
     menus.Offline(); return 'Открыто окно офлайн-награды. Сбор не подтверждён'
 end)
-action(3,'19 · Гильдейская отметка','Guild(view), затем checkin при доступности','Старт/стоп',function() ready():begin('guild') end)
+action(3,'19 · Гильдейская отметка','Забирать ежедневную награду гильдии','Старт/стоп',function() ready():begin('guild') end)
 action(3,'Гильдейский пропуск','Берёт доступные награды; ничего не покупает','Старт/стоп',function() ready():begin('guildpass') end)
-toggle(3,'20 · Доступные награды','По Shared.Meta.Claimable',function() return engine and engine.cfg.rewardNotice end,function(v) ready().cfg.rewardNotice=v end)
-local statistics=information(4,'21–23 · Сессия, сюжетные победы и ресурсы/час\nОжидание данных игрока…',140)
-local history=information(4,'24 · Результаты призывов хаба\nИстория пуста. Повторные выпадения учитываются.',120)
+toggle(3,'20 · Доступные награды','Сообщать о готовых к получению наградах',function() return engine and engine.cfg.rewardNotice end,function(v) ready().cfg.rewardNotice=v end)
+local statistics=information(4,'Сессия, сюжетные победы и ресурсы в час\nОжидание данных игрока…',140)
+local history=information(4,'Результаты призывов хаба\nИстория пуста. Повторные выпадения учитываются.',120)
 numeric(4,'25 · Цель по текущему количеству gems','goal',10000,1,100000000)
 local goalLabel=information(4,'Цель / —',44)
 local worldStatus=information(4,'Мировой босс / нажми «Обновить»',90)
@@ -627,13 +851,11 @@ local function restoreGui()
     for o,value in pairs(hiddenGui) do pcall(function() if o.Parent and not o.Enabled then o.Enabled=value end end); hiddenGui[o]=nil end
 end
 cleanup[#cleanup+1]=restoreGui
-toggle(5,'27 · Скрыть интерфейс игры','ScreenGui в PlayerGui, кроме хаба',function() return guiHidden end,function(v)
+toggle(5,'27 · Скрыть интерфейс игры','Временно скрыть игровые окна',function() return guiHidden end,function(v)
     if not v then restoreGui(); return end
     guiHidden=true
     for _,o in ipairs(pg:GetChildren()) do if o~=gui and o:IsA('ScreenGui') then hiddenGui[o]=o.Enabled; o.Enabled=false end end
 end)
-local userScale,opacity=100,0
-local fit
 numeric(5,'Интервал действий, секунды','interval',3,2,60)
 numeric(5,'Максимум итераций за запуск','maxCalls',30,1,1000)
 field(5,'28 · Размер меню, 70–130%','100',function(s)
@@ -670,7 +892,7 @@ action(5,'Загрузить настройки','Активные действ�
     scrollButton.Text=E.cfg.scroll~='' and E.cfg.scroll or 'Выбрать'
     return 'Настройки загружены. Автоматизация выключена'
 end)
-action(5,'30 · Остановить всё','Отменяет циклы и свой storyAuto','СТОП',function() ready():stop() end)
+action(5,'30 · Остановить всё','Остановить действия, запущенные хабом','СТОП',function() ready():stop() end)
 local debugText=information(5,'Проверка адаптера…',130)
 action(5,'Показать параметры и журнал','Текущие значения после загрузки профиля','Показать',function()
     debugText.Text=table.concat(ready().log,'\n'):sub(-700)
@@ -705,14 +927,54 @@ action(5,'Досбор офлайн-окна','Только Menus и Menus.Loot'
     return 'Пришли файл '..file
 end)
 local drag,placed
+local windowWidth,windowHeight=740,540
 local function clampAt(x,y)
-    panel.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,host.AbsoluteSize.X-480*scale.Scale)),math.clamp(y,0,math.max(0,host.AbsoluteSize.Y-500*scale.Scale)))
+    panel.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,host.AbsoluteSize.X-windowWidth*scale.Scale)),
+        math.clamp(y,0,math.max(0,host.AbsoluteSize.Y-windowHeight*scale.Scale)))
 end
 fit=function()
     local size=host.AbsoluteSize
     if size.X<=0 or size.Y<=0 then return end
-    scale.Scale=math.max(0.1,math.min(userScale/100,(size.X-16)/480,(size.Y-16)/500))
-    if not placed then placed=true; clampAt((size.X-480*scale.Scale)/2,(size.Y-500*scale.Scale)/2)
+    local availableX,availableY=math.max(1,size.X-16),math.max(1,size.Y-16)
+    local requested=math.clamp(userScale/100,0.7,1.3)
+    -- Keep text legible on short screens by reducing the scroll viewport height.
+    scale.Scale=math.max(0.1,math.min(requested,availableX/320,availableY/250))
+    windowWidth=math.min(740,availableX/scale.Scale)
+    windowHeight=math.min(540,availableY/scale.Scale)
+    panel.Size=UDim2.fromOffset(windowWidth,windowHeight)
+    compact=windowWidth<620
+    local navWidth=compact and 70 or 156
+    sidebar.Position=UDim2.fromOffset(12,78)
+    sidebar.Size=UDim2.fromOffset(navWidth,windowHeight-156)
+    navCaption.Visible=not compact and windowHeight>=440
+    local navTop=navCaption.Visible and 36 or 6
+    navScroll.Position=UDim2.fromOffset(0,navTop)
+    navScroll.Size=UDim2.new(1,0,1,-navTop-54)
+    content.Position=UDim2.fromOffset(navWidth+28,78)
+    content.Size=UDim2.fromOffset(windowWidth-navWidth-44,windowHeight-156)
+    local short=windowHeight<430
+    local small=(windowWidth-navWidth-44)<400
+    pageTitle.TextSize=compact and 17 or 21
+    pageTitle.Size=UDim2.new(small and 1 or 0.45,small and 0 or -8,0,30)
+    search.Position=small and UDim2.fromOffset(0,36) or UDim2.new(0.46,0,0,0)
+    searchClear.Position=UDim2.new(1,-32,0,small and 40 or 4)
+    search.Size=small and UDim2.new(1,0,0,36) or UDim2.new(0.54,0,0,36)
+    local pageTop=small and 82 or (short and 46 or 70)
+    pageHint.Visible=not short and not small
+    emptyLabel.Position=UDim2.fromOffset(0,pageTop+12)
+    for i,page in ipairs(pages) do
+        page.Position=UDim2.fromOffset(0,pageTop)
+        page.Size=UDim2.new(1,0,1,-pageTop)
+        tabs[i].Text=compact and ({'Бой','Герои','Дары','Данные','Меню'})[i] or names[i]
+        tabs[i].TextSize=compact and 11 or 13
+        tabs[i].TextXAlignment=compact and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
+        navPadding[i].PaddingLeft=UDim.new(0,compact and 1 or 12)
+        navPadding[i].PaddingRight=UDim.new(0,compact and 1 or 26)
+    end
+    logButton.Text=compact and 'Лог' or 'Журнал'
+    for _,layout in ipairs(rowLayouts) do layout(small) end
+    filterRows()
+    if not placed then placed=true; clampAt((size.X-windowWidth*scale.Scale)/2,(size.Y-windowHeight*scale.Scale)/2)
     else clampAt(panel.Position.X.Offset,panel.Position.Y.Offset) end
 end
 on(header.InputBegan,function(input)
@@ -728,6 +990,11 @@ end)
 on(Input.InputEnded,function(input) if drag and input==drag.input then drag=nil end end)
 on(Input.WindowFocusReleased,function() drag=nil end)
 on(host:GetPropertyChangedSignal('AbsoluteSize'),fit)
+local paintElapsed=0
+on(Run.Heartbeat,function(dt)
+    paintElapsed=paintElapsed+dt
+    if paintElapsed>=0.25 then paintElapsed=0; refreshVisuals() end
+end)
 fit()
 -- Resolve observed modules. Never initialize the game's PlayerData twice.
 local function getModule(path)
@@ -788,9 +1055,9 @@ local function startup()
         elapsed=0
         local ok,err=pcall(function()
             local s=E:snapshot()
-            statistics.Text=string.format('21 · Сессия %02d:%02d\n22 · Сюжет: побед %d / поражений %d\n23 · Gems %d (изменение/час %+.0f)\nOre %d (изменение/час %+.0f)\nВызовов %d',math.floor(s.seconds/60),math.floor(s.seconds%60),E.wins,E.losses,s.gems,s.gemRate,s.ore,s.oreRate,E.calls)
-            history.Text='24 · Результаты призывов хаба\n'..table.concat(E.history,'\n'):sub(-600)
-            goalLabel.Text=string.format('25 · Цель %d / %d gems (%.1f%%)',s.gems,E.cfg.goal,math.min(100,s.gems/math.max(1,E.cfg.goal)*100))
+            statistics.Text=string.format('Сессия %02d:%02d\nСюжет: побед %d / поражений %d\nGems %d (изменение/час %+.0f)\nOre %d (изменение/час %+.0f)\nВызовов %d',math.floor(s.seconds/60),math.floor(s.seconds%60),E.wins,E.losses,s.gems,s.gemRate,s.ore,s.oreRate,E.calls)
+            history.Text='Результаты призывов хаба\n'..table.concat(E.history,'\n'):sub(-600)
+            goalLabel.Text=string.format('Цель %d / %d gems (%.1f%%)',s.gems,E.cfg.goal,math.min(100,s.gems/math.max(1,E.cfg.goal)*100))
             local d=E:data()
             if E.cfg.awakeningNotice then
                 for k in pairs(d.owned) do
