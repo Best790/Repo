@@ -1,4 +1,4 @@
--- Aero Pixel Hub 2.1.0
+-- Aero Pixel Hub 2.2.0
 -- Source evidence from client dumps of place versions 941 and 947.
 -- No offsets, signatures or guessed remote names are used.
 -- BEGIN ENGINE: isolated from rendering for repeatable tests.
@@ -137,7 +137,14 @@ local function createEngine(D)
             oreRate=((tonumber(d.ore) or 0)-self.base.ore)*3600/seconds}
     end
     function E:step(name,j)
-        if name=='daily' then
+        if name=='offline' then
+            assert(type(D.collectOffline)=='function','Офлайн-адаптер недоступен')
+            local token=self.generation
+            local result=D.collectOffline(function()
+                return self.closed or token~=self.generation or self.jobs[name]~=j
+            end)
+            if result and result.collected then self:message('Офлайн-награда исчезла из подтверждённой реплики') end
+        elseif name=='daily' then
             local ready=D.meta.Claimable(self:data())
             if ready.daily then self:call('Claim','daily') end
         elseif name=='quests' then
@@ -231,7 +238,7 @@ local function createEngine(D)
         for name,j in pairs(self.jobs) do
             if D.now()>=j.next then
                 self.busy=true
-                j.next=D.now()+((name=='daily' or name=='quests' or name=='guild' or name=='guildpass') and 60 or self.cfg.interval)
+                j.next=D.now()+((name=='daily' or name=='quests' or name=='guild' or name=='guildpass' or name=='offline') and 60 or self.cfg.interval)
                 local token=self.generation
                 D.spawn(function()
                     local ok,err=pcall(function() self:step(name,j) end)
@@ -247,6 +254,116 @@ local function createEngine(D)
     return E
 end
 -- END ENGINE
+
+-- BEGIN OFFLINE COLLECTOR: resolves the live game's offline window.
+local function createOfflineCollector(D)
+    local captions={['claim']=true,['collect']=true,['claim reward']=true,['claim rewards']=true,
+        ['collect reward']=true,['collect rewards']=true,['claim offline rewards']=true,
+        ['ЗАБРАТЬ']=true,['ПОЛУЧИТЬ']=true,['ЗАБРАТЬ НАГРАДУ']=true,['ПОЛУЧИТЬ НАГРАДУ']=true}
+    local function normalize(value)
+        return (tostring(value or ''):gsub('<[^>]*>',''):gsub('%s+',' '):match('^%s*(.-)%s*$'):gsub('[!%.]+$','')):lower()
+    end
+    local function visible(object)
+        if not object.Parent then return false end
+        local current=object
+        while current and current~=D.playerGui do
+            if current:IsA('GuiObject') and not current.Visible then return false end
+            if current:IsA('ScreenGui') and not current.Enabled then return false end
+            current=current.Parent
+        end
+        return current==D.playerGui
+    end
+    local function isText(o) return o:IsA('TextLabel') or o:IsA('TextButton') or o:IsA('TextBox') end
+    local function inspectButton(button)
+        if not button:IsA('GuiButton') or not visible(button) or not button.Active then return false end
+        if button.AbsoluteSize.X<=0 or button.AbsoluteSize.Y<=0 then return false end
+        local name=button.Name:lower()
+        for _,word in ipairs({'buy','purchase','robux','premium','double','paid'}) do
+            if name:find(word,1,true) then return false end
+        end
+        local children=button:GetDescendants()
+        if #children>200 then return false end
+        children[#children+1]=button
+        local caption=false
+        for _,object in ipairs(children) do
+            if isText(object) and visible(object) then
+                local t=normalize(object.Text)
+                if t:find('r$',1,true) or t:find('robux',1,true) or t:find('purchase',1,true)
+                    or t:find('2x',1,true) or t:find('x2',1,true) then return false end
+                if captions[t] then caption=true end
+            end
+        end
+        return caption
+    end
+    local function marker(text)
+        local t=normalize(text)
+        return t:find('offline',1,true) or t:find('while you were away',1,true)
+            or t=='idle rewards' or t:find('ОФЛАЙН',1,true) or t:find('офлайн',1,true)
+    end
+    return function(cancelled)
+        assert(type(D.fire)=='function','Офлайн-сбор требует доступного firesignal в Delta')
+        assert(type(D.pending)=='function','Не найден источник подтверждённых офлайн-данных')
+        if not D.pending() then return {collected=false,reason='nothing_pending'} end
+        local baseline={}
+        for i,object in ipairs(D.playerGui:GetDescendants()) do
+            if object:IsA('GuiObject') then baseline[object]=visible(object) end
+            if i%500==0 then D.wait(); if cancelled() then return {cancelled=true} end end
+        end
+        if cancelled() then return {cancelled=true} end
+        D.open()
+        local deadline=D.now()+8
+        local picked
+        repeat
+            if cancelled() then return {cancelled=true} end
+            if not D.pending() then return {collected=false,reason='cleared_before_click'} end
+            local objects=D.playerGui:GetDescendants()
+            assert(#objects<=20000,'Слишком большой GUI. Сбор остановлен для диагностики')
+            local roots={}
+            local anyRoot=false
+            for _,object in ipairs(objects) do
+                if object:IsA('GuiObject') and not object:IsDescendantOf(D.ownGui)
+                    and baseline[object]~=true and isText(object) and visible(object) and marker(object.Text) then
+                    local node=object.Parent
+                    while node and node~=D.playerGui and not node:IsA('ScreenGui') do
+                        if node:IsA('GuiObject') and baseline[node]~=true then roots[node]=true; anyRoot=true end
+                        node=node.Parent
+                    end
+                end
+            end
+            local matches={}
+            if anyRoot then
+                for _,object in ipairs(objects) do
+                    if object:IsA('GuiButton') and not object:IsDescendantOf(D.ownGui)
+                        and baseline[object]~=true and inspectButton(object) then
+                        local node=object.Parent
+                        while node and node~=D.playerGui do
+                            if roots[node] then matches[#matches+1]=object; break end
+                            node=node.Parent
+                        end
+                    end
+                end
+            end
+            assert(#matches<=1,'В офлайн-окне несколько кнопок получения. Ничего не нажато')
+            picked=matches[1]
+            if picked then break end
+            D.wait(0.15)
+        until D.now()>=deadline
+        assert(picked,'В новом офлайн-окне не найдена однозначная CLAIM/COLLECT. Нужен досбор Menus/Loot')
+        if cancelled() then return {cancelled=true} end
+        if not D.pending() then return {collected=false,reason='cleared_before_click'} end
+        assert(visible(picked) and inspectButton(picked),'Кнопка офлайн-награды изменилась перед нажатием')
+        local ok,err=pcall(D.fire,picked.Activated,nil,1)
+        assert(ok,'Не удалось вызвать игровую кнопку: '..tostring(err))
+        deadline=D.now()+12
+        repeat
+            if cancelled() then return {cancelled=true} end
+            if not D.pending() then return {collected=true} end
+            D.wait(0.15)
+        until D.now()>=deadline
+        error('После нажатия offline остался в реплике. Получение не подтверждено, цикл остановлен')
+    end
+end
+-- END OFFLINE COLLECTOR
 
 -- BEGIN UI
 local Players=game:GetService('Players')
@@ -296,7 +413,7 @@ make('UIGradient',panel,{Color=ColorSequence.new(Color3.fromRGB(50,40,75),C.bg),
 local scale=make('UIScale',panel,{Scale=1})
 local header=make('Frame',panel,{Size=UDim2.fromOffset(350,68),BackgroundTransparency=1,Active=true})
 local title=label(header,'AERO / PIXEL',UDim2.fromOffset(20,10),UDim2.fromOffset(320,30),24); title.Font=Enum.Font.GothamBold
-label(header,'GAME ADAPTER 2.1  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
+label(header,'GAME ADAPTER 2.2  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
 local mini=button(panel,'−',UDim2.fromOffset(372,18),UDim2.fromOffset(38,38))
 local close=button(panel,'×',UDim2.fromOffset(420,18),UDim2.fromOffset(38,38))
 local bubble=button(host,'AERO',UDim2.fromOffset(12,90),UDim2.fromOffset(76,46)); bubble.Visible=false
@@ -464,7 +581,8 @@ toggle(2,'15 · Готовность пробуждения','Уведомляе
 action(2,'Пробудить выбранного героя','Проверяет Defs.CanAwaken, тратит материалы','Пробудить',function() ready():awaken(); return 'Сервер подтвердил пробуждение' end)
 action(3,'16 · Ежедневная награда','Проверка готовности раз в 60 секунд','Старт/стоп',function() ready():begin('daily') end)
 action(3,'17 · Задания и достижения','Claim(all) при готовности','Старт/стоп',function() ready():begin('quests') end)
-information(3,'18 · Офлайн-награды\nНайдено открытие окна. Отдельная операция сбора ещё не подтверждена.',76)
+action(3,'18 · Автосбор офлайн','Одна кнопка; проверка реплики; нужен firesignal','Старт/стоп',function() ready():begin('offline') end)
+information(3,'Офлайн-сбор ищет CLAIM/COLLECT в открытом игровом окне. Если кнопка не найдена или неоднозначна, цикл отключается.',66)
 action(3,'Показать офлайн-награду','Открывает игровое окно Menus.Offline','Открыть',function()
     assert(ready():data().offline,'В данных игрока нет ожидающей офлайн-награды')
     local root=RS:FindFirstChild('Client'); local screens=root and root:FindFirstChild('Screens')
@@ -634,8 +752,24 @@ local function startup()
         remote:FireServer(...)
     end
     local tier=getModule('Client.Screens.BannerUI.Tier')
+    local signalFire=type(firesignal)=='function' and firesignal or env.firesignal
+    local function offlinePending()
+        assert(type(modules.Player.Handle)=='function','PlayerData.Handle недоступен для проверки офлайн-награды')
+        local handle=modules.Player.Handle()
+        assert(handle and type(handle.Data)=='table','Нет подтверждённой реплики PlayerData')
+        local value=handle.Data.offline
+        return value~=nil and value~=false and value~=0
+    end
+    local collectOffline=createOfflineCollector({playerGui=pg,ownGui=gui,fire=signalFire,
+        pending=offlinePending,now=os.clock,wait=task.wait,open=function()
+            local screens=getModule('Client.Screens')
+            assert(type(screens.Use)=='function','Screens.Use недоступен')
+            local menus=screens.Use('Menus')
+            assert(type(menus)=='table' and type(menus.Offline)=='function','Menus.Offline недоступен')
+            menus.Offline()
+        end})
     local E=createEngine({data=modules.Player.Get,call=call,event=event,tier=tier.Get,tierId=tier.Id,defs=modules.Defs,
-        balance=modules.Balance,guild=modules.Guild,waitForData=modules.Player.WaitForReplyData,
+        balance=modules.Balance,guild=modules.Guild,collectOffline=collectOffline,waitForData=modules.Player.WaitForReplyData,
         story=modules.Story,crests=modules.Crests,meta=modules.Meta,equip=modules.Equip,
         serverNow=modules.Clock.Now,now=os.clock,spawn=task.spawn,wait=task.wait})
     if not alive then E:close(); return end
@@ -644,7 +778,7 @@ local function startup()
     local battle=remotes:FindFirstChild('Battle')
     if battle and battle:IsA('RemoteEvent') then on(battle.OnClientEvent,function(kind,data) execute(function() E:result(kind,data) end) end)
     else E:message('Нет Battle — счётчик сюжетных побед и повтор недоступны') end
-    debugText.Text='Place version / '..game.PlaceVersion..'\nИсходники / v941 и v947\nОфлайн-сбор не реализован\nИстория — результаты ответов Roll\nПризывы используют текущий luck tier игры'
+    debugText.Text='Place version / '..game.PlaceVersion..'\nИсходники / v941 и v947\nОфлайн-сбор через игровое окно; нужен firesignal\nИстория — результаты ответов Roll\nПризывы используют текущий luck tier игры'
     local elapsed=0
     local awakened,notified={},{ }
     on(Run.Heartbeat,function(dt)
