@@ -4,7 +4,7 @@
 
 ### Roblox · инструменты · клиентские снимки
 
-![Dumper 1.0.0](https://img.shields.io/badge/Dumper-1.0.0-2FDAC1?style=flat-square)
+![Dumper 1.1.0](https://img.shields.io/badge/Dumper-1.1.0-2FDAC1?style=flat-square)
 ![Pixel Hub 2.3.0](https://img.shields.io/badge/Pixel_Hub-2.3.0-8B5CF6?style=flat-square)
 ![Interface RU](https://img.shields.io/badge/Interface-RU-38BDF8?style=flat-square)
 
@@ -18,7 +18,7 @@
 
 | Проект | Назначение | Версия |
 | :--- | :--- | :--- |
-| [Universal Dumper](aero/Aero_Universal_Dumper.lua) | Клиентский снимок объектов, поддерживаемых свойств и доступных исходников с GUI | **1.0.0** |
+| [Universal Dumper](aero/Aero_Universal_Dumper.lua) | Клиентский снимок объектов, поддерживаемых свойств и доступных исходников с GUI | **1.1.0** |
 | [Pixel Hub](aero/Aero_Pixel_Hub.lua) | Игровое меню для Anime Pixel Legends | **2.3.0** |
 
 ## Быстрый запуск
@@ -31,7 +31,7 @@
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Best790/Repo/main/aero/Aero_Universal_Dumper.lua"))()
 ```
 
-В меню выбери **Карта**, установи **1000 объектов** для первого теста и нажми **НАЧАТЬ ДАМП**. После завершения нажми **Путь**, чтобы скопировать расположение результата в файловой области исполнителя.
+В меню выбери **Карта**, установи **1000 объектов** для первого теста и нажми **Начать экспорт**. После завершения открой **Результат** и нажми **Копировать путь**, чтобы скопировать расположение результата в файловой области исполнителя.
 
 **[Открыть полную инструкцию →](aero/README.md)**
 
