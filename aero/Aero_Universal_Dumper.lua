@@ -1,6 +1,6 @@
--- Aero Universal Dumper 1.0.0 | client snapshot | no external dependencies
+-- Aero Universal Dumper 1.1.0 | client snapshot | no external dependencies
 -- Does not call remotes, teleport, load external code, or execute dumped scripts.
-local VERSION = '1.0.0'
+local VERSION = '1.1.0'
 local function buildEngine(api)
     local E = {}
     local groups = {
@@ -157,6 +157,8 @@ local function buildEngine(api)
         -- Prune unmatched leaves without losing parent hierarchy.
         for i=#nodes,1,-1 do local n=nodes[i]; n.keep=n.include; for _,j in ipairs(n.children) do if nodes[j].keep then n.keep=true; break end end end
         for _,n in ipairs(nodes) do if not n.keep then ids[n.o]=nil end end
+        report.exportTotal=0
+        for _,n in ipairs(nodes) do if n.keep then report.exportTotal=report.exportTotal+1 end end
         report.discovered=#nodes
         report.options={objectLimit=cfg.objectLimit,decompile=cfg.decompile,decompileTimeout=cfg.decompileTimeout,sourceLimitBytes=cfg.sourceLimitBytes,totalSourceLimitBytes=cfg.totalSourceLimitBytes}
         report.status='exporting'; checkpoint()
@@ -279,100 +281,240 @@ local Http=game:GetService('HttpService')
 local Collection=game:GetService('CollectionService')
 local env=(getgenv and getgenv()) or _G
 local key='AeroUniversalDumper_1'
-if env[key] and env[key].show then env[key].show(); return end
+if env[key] then
+    if env[key].show then env[key].show() end
+    if env[key].version~=VERSION then warn('[Aero] Закрой старое окно крестиком и выполни новый скрипт ещё раз.') end
+    return
+end
 local me=Players.LocalPlayer
-assert(me,'Запускай на клиенте после загрузки плейса')
-local parent=me:WaitForChild('PlayerGui')
-local function capability(name) local v=env[name] or _G[name]; if type(v)=='function' then return v end end
-local fs={writefile=capability('writefile'),appendfile=capability('appendfile'),makefolder=capability('makefolder'),decompile=capability('decompile'),clipboard=capability('setclipboard') or capability('toclipboard')}
-local C={bg=Color3.fromRGB(13,18,29),panel=Color3.fromRGB(21,29,44),line=Color3.fromRGB(42,57,77),accent=Color3.fromRGB(47,218,193),text=Color3.fromRGB(235,242,251),muted=Color3.fromRGB(146,166,187),red=Color3.fromRGB(245,104,122)}
-local gui=Instance.new('ScreenGui'); gui.Name='AeroUniversalDumper'; gui.ResetOnSpawn=false; gui.DisplayOrder=199; gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; gui.Parent=parent
-local connections={}; local alive=true; local busy=false; local stopped=false; local closeAfter=false; local output=''; local mode='full'; local decompileEnabled=true
-local function connect(sig,f) connections[#connections+1]=sig:Connect(f) end
-local function make(class,props,p) local x=Instance.new(class); for k,v in pairs(props) do x[k]=v end; x.Parent=p; return x end
-local function corner(x,r) make('UICorner',{CornerRadius=UDim.new(0,r or 12)},x) end
-local function label(p,text,pos,size,color,font)
-    return make('TextLabel',{Text=text,Position=pos,Size=size,BackgroundTransparency=1,TextColor3=color or C.text,TextSize=14,Font=font or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true},p)
+assert(me,'Запускай после загрузки плейса на клиенте')
+local function capability(n) local f=env[n] or _G[n]; if type(f)=='function' then return f end end
+local fs={writefile=capability('writefile'),makefolder=capability('makefolder'),appendfile=capability('appendfile'),decompile=capability('decompile'),clipboard=capability('setclipboard') or capability('toclipboard')}
+local C={bg=Color3.fromRGB(12,15,24),card=Color3.fromRGB(22,27,40),input=Color3.fromRGB(15,19,30),line=Color3.fromRGB(42,50,71),text=Color3.fromRGB(238,241,251),muted=Color3.fromRGB(146,155,178),accent=Color3.fromRGB(151,130,255),green=Color3.fromRGB(70,225,178),red=Color3.fromRGB(255,119,143)}
+local connections={}; local alive,busy,stopped,closeAfter=true,false,false,false
+local output,mode,tab='', 'full','export'
+local decompileEnabled=true
+local started=0; local lastReport; local runState='idle'; local lastPhase='Готов к запуску'
+local function connect(s,f) local c=s:Connect(f); connections[#connections+1]=c; return c end
+local function make(class,name,p,props)
+    local x=Instance.new(class); x.Name=name
+    for k,v in pairs(props or {}) do x[k]=v end; x.Parent=p; return x
 end
-local function button(p,text,pos,size,color)
-    local b=make('TextButton',{Text=text,Position=pos,Size=size,BackgroundColor3=color or C.panel,TextColor3=C.text,TextSize=14,Font=Enum.Font.GothamSemibold,AutoButtonColor=true,BorderSizePixel=0},p); corner(b,9); return b
+local function round(x,r) make('UICorner','Corner',x,{CornerRadius=UDim.new(0,r or 12)}) end
+local function outline(x,color) return make('UIStroke','Outline',x,{Color=color or C.line,Thickness=1,Transparency=.25}) end
+local function label(p,name,text,x,y,w,h,size,color)
+    return make('TextLabel',name,p,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.new(w>1 and 0 or w,w>1 and w or 0,0,h),BackgroundTransparency=1,TextColor3=color or C.text,TextSize=size or 14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true})
 end
-local function box(p,text,y)
-    local b=make('TextBox',{Text=text,Position=UDim2.new(0,14,0,y),Size=UDim2.new(1,-28,0,38),BackgroundColor3=C.bg,TextColor3=C.text,PlaceholderColor3=C.muted,TextSize=13,Font=Enum.Font.Code,ClearTextOnFocus=false,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Left},p)
-    make('UIPadding',{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)},b); corner(b,8); return b
+local function button(p,name,text,x,y,w,h,bg)
+    local b=make('TextButton',name,p,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=bg or C.card,BorderSizePixel=0,TextColor3=C.text,Font=Enum.Font.GothamSemibold,TextSize=14,AutoButtonColor=true}); round(b,10); return b
 end
-local panel=make('Frame',{Size=UDim2.fromOffset(510,510),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=C.bg,BorderSizePixel=0,Active=true},gui); corner(panel,17)
-make('UIStroke',{Color=C.line,Thickness=1},panel)
-local scale=make('UIScale',{Scale=1},panel)
-local top=make('Frame',{Size=UDim2.new(1,0,0,72),BackgroundTransparency=1,Active=true},panel)
-label(top,'AERO',UDim2.fromOffset(18,8),UDim2.fromOffset(90,25),C.accent,Enum.Font.GothamBold).TextSize=23
-label(top,'UNIVERSAL DUMPER',UDim2.fromOffset(106,11),UDim2.fromOffset(250,22),C.text,Enum.Font.GothamBold)
-label(top,'Клиентский снимок  /  v'..VERSION,UDim2.fromOffset(18,39),UDim2.new(1,-120,0,20),C.muted).TextSize=12
-local mini=button(top,'−',UDim2.new(1,-82,0,13),UDim2.fromOffset(30,30))
-local close=button(top,'×',UDim2.new(1,-44,0,13),UDim2.fromOffset(30,30))
-local body=make('ScrollingFrame',{Position=UDim2.fromOffset(0,72),Size=UDim2.new(1,0,1,-240),CanvasSize=UDim2.fromOffset(0,448),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.accent},panel)
-label(body,'РЕЖИМ',UDim2.fromOffset(16,0),UDim2.fromOffset(250,21),C.muted).TextSize=11
-local modes={}
-for i,entry in ipairs({{'full','Весь клиент'},{'map','Карта'},{'scripts','Скрипты'}}) do
-    local b=button(body,entry[2],UDim2.new((i-1)/3,14,0,25),UDim2.new(1/3,-19,0,38)); modes[entry[1]]=b
-    connect(b.Activated,function() if busy then return end; mode=entry[1]; for k,v in pairs(modes) do v.BackgroundColor3=k==mode and Color3.fromRGB(27,104,98) or C.panel end end)
+local function frame(p,name) local f=make('Frame',name,p,{BackgroundColor3=C.card,BorderSizePixel=0}); round(f,13); return f end
+local function field(p,name,text)
+    local b=make('TextBox',name,p,{Text=text,ClearTextOnFocus=false,BackgroundColor3=C.input,BorderSizePixel=0,TextColor3=C.text,PlaceholderColor3=C.muted,Font=Enum.Font.Code,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left})
+    round(b,8); outline(b); make('UIPadding','Padding',b,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)}); return b
 end
-modes.full.BackgroundColor3=Color3.fromRGB(27,104,98)
-label(body,'Фильтр пути  ·  пусто = всё доступное',UDim2.fromOffset(16,72),UDim2.new(1,-32,0,22),C.muted)
-local filter=box(body,'',97); filter.PlaceholderText='Например Workspace.Map'
-local dc=button(body,'Декомпиляция  ·  ВКЛ',UDim2.fromOffset(14,145),UDim2.new(1,-28,0,36))
-connect(dc.Activated,function() if busy then return end; decompileEnabled=not decompileEnabled; dc.Text='Декомпиляция  ·  '..(decompileEnabled and 'ВКЛ' or 'ВЫКЛ') end)
-label(body,'Лимит объектов  ·  0 = без ограничения',UDim2.fromOffset(16,191),UDim2.new(1,-32,0,22),C.muted)
-local limit=box(body,'0',216)
-label(body,'Общий лимит исходников, МБ',UDim2.fromOffset(16,264),UDim2.new(1,-32,0,22),C.muted)
-local bytes=box(body,'64',289)
-label(body,'Нужны writefile и makefolder. Без appendfile XML ограничен 32 МБ.\nОстановка завершает структуру файлов и отключает дальнейшую декомпиляцию.',UDim2.fromOffset(16,342),UDim2.new(1,-32,0,63),C.muted).TextSize=12
-label(body,'Аудио исключено. Серверные данные и Terrain-воксели недоступны.',UDim2.fromOffset(16,406),UDim2.new(1,-32,0,35),C.muted).TextSize=11
-local footer=make('Frame',{Position=UDim2.new(0,0,1,-158),Size=UDim2.new(1,0,0,158),BackgroundTransparency=1},panel)
-local status=label(footer,'Готов к запуску',UDim2.fromOffset(16,0),UDim2.new(1,-32,0,22),C.accent,Enum.Font.GothamSemibold)
-local count=label(footer,'Объекты 0  /  Скрипты 0  /  Исходники 0',UDim2.fromOffset(16,25),UDim2.new(1,-32,0,20),C.muted); count.TextSize=12
-local path=label(footer,'PlaceId '..tostring(game.PlaceId),UDim2.fromOffset(16,47),UDim2.new(1,-32,0,22),C.muted); path.TextSize=11; path.TextTruncate=Enum.TextTruncate.AtEnd; path.TextWrapped=false
-local start=button(footer,'НАЧАТЬ ДАМП',UDim2.fromOffset(14,80),UDim2.new(.52,-20,0,40),Color3.fromRGB(27,104,98))
-local stop=button(footer,'Стоп',UDim2.new(.52,0,0,80),UDim2.new(.22,-6,0,40))
-local copy=button(footer,'Путь',UDim2.new(.74,0,0,80),UDim2.new(.26,-14,0,40))
-local outputBox=make('TextBox',{Position=UDim2.fromOffset(16,127),Size=UDim2.new(1,-32,0,22),Text='Путь появится после запуска',ClearTextOnFocus=false,TextEditable=false,TextColor3=C.muted,TextSize=11,Font=Enum.Font.Code,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left},footer)
-local bubble=button(gui,'AERO',UDim2.fromOffset(16,120),UDim2.fromOffset(66,42),C.panel); bubble.Visible=false
+local gui=make('ScreenGui','AeroUniversalDumper',me:WaitForChild('PlayerGui'),{ResetOnSpawn=false,DisplayOrder=199,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=false})
+local panel=frame(gui,'Window'); panel.BackgroundColor3=C.bg; panel.Active=true; panel.AnchorPoint=Vector2.new(.5,.5); panel.Position=UDim2.fromScale(.5,.5); panel.ClipsDescendants=true; outline(panel)
+local header=make('Frame','Header',panel,{BackgroundTransparency=1,Active=true,Size=UDim2.new(1,0,0,66)})
+local logo=button(header,'Logo','A',16,13,40,40,Color3.fromRGB(71,52,124)); logo.TextSize=24
+local title=label(header,'Title','AERO / DUMPER',68,12,260,23,18); title.Font=Enum.Font.GothamBold
+local subtitle=label(header,'Subtitle','UNIVERSAL  ·  v'..VERSION,68,36,260,17,10,C.muted)
+local mini=button(header,'Minimize','−',0,13,38,38)
+local close=button(header,'Close','×',0,13,38,38); close.TextColor3=C.red
+local nav=make('Frame','Navigation',panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(16,69),Size=UDim2.new(1,-32,0,40)})
+local tabs={}
+local pages={}
+for i,v in ipairs({{'export','Экспорт'},{'settings','Настройки'},{'results','Результат'}}) do
+    tabs[v[1]]=button(nav,'Tab_'..v[1],v[2],0,0,100,38)
+    pages[v[1]]=make('ScrollingFrame','Page_'..v[1],panel,{Position=UDim2.fromOffset(16,121),Size=UDim2.new(1,-32,1,-219),CanvasSize=UDim2.fromOffset(0,500),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.accent,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false})
+end
+local function selectTab(name)
+    tab=name
+    for k,p in pairs(pages) do p.Visible=k==name; tabs[k].BackgroundColor3=k==name and Color3.fromRGB(49,41,79) or C.card; tabs[k].TextColor3=k==name and C.accent or C.muted end
+end
+for k,b in pairs(tabs) do connect(b.Activated,function() selectTab(k) end) end
+local overview=pages.export
+local hero=frame(overview,'Hero'); hero.Size=UDim2.new(1,-6,0,90)
+make('UIGradient','Gradient',hero,{Color=ColorSequence.new(Color3.fromRGB(47,37,80),C.card),Rotation=15})
+label(hero,'HeroTitle','Сохрани доступное',16,12,1,24,20).Size=UDim2.new(1,-32,0,24)
+label(hero,'HeroTitle2','состояние плейса',16,37,1,23,20,C.accent).Size=UDim2.new(1,-32,0,23)
+local place=label(hero,'Place','PLACE '..tostring(game.PlaceId),16,66,1,14,10,C.muted); place.Size=UDim2.new(1,-32,0,14); place.TextWrapped=false; place.TextTruncate=Enum.TextTruncate.AtEnd
+local modeLabel=label(overview,'ModeHeading','ЧТО СОХРАНИТЬ',0,105,1,18,11,C.muted)
+local modeCards={}; local modeBorders={}; local modeDescriptions={}
+for i,v in ipairs({{'full','Весь клиент','Объекты + исходники','01'},{'map','Карта','Сцена и освещение','02'},{'scripts','Скрипты','Исходники и пути','03'}}) do
+    local b=button(overview,'Mode_'..v[1],'',0,132,100,104); b.Text=''
+    modeBorders[v[1]]=outline(b)
+    local index=label(b,'Index',v[4],12,10,40,16,11,C.accent)
+    local name=label(b,'Name',v[2],12,34,100,23,14); name.Font=Enum.Font.GothamSemibold
+    local desc=label(b,'Description',v[3],12,63,100,29,11,C.muted)
+    modeCards[v[1]]=b; modeDescriptions[v[1]]={index=index,title=name,desc=desc}
+    connect(b.Activated,function()
+        if busy then return end
+        mode=v[1]
+        for k,o in pairs(modeCards) do local selected=k==mode; o.BackgroundColor3=selected and Color3.fromRGB(42,35,69) or C.card; modeBorders[k].Color=selected and C.accent or C.line end
+    end)
+end
+modeCards.full.BackgroundColor3=Color3.fromRGB(42,35,69); modeBorders.full.Color=C.accent
+local live=frame(overview,'Live'); local statLabels={}
+for i,v in ipairs({'ОБЪЕКТЫ','СКРИПТЫ','ИСХОДНИКИ'}) do
+    local cell=make('Frame','Stat'..i,live,{BackgroundTransparency=1,Position=UDim2.new((i-1)/3,0,0,0),Size=UDim2.new(1/3,0,1,0)})
+    local value=label(cell,'Value','0',12,12,1,27,24,i==3 and C.green or C.text); value.Size=UDim2.new(1,-20,0,27); value.Font=Enum.Font.GothamBold
+    label(cell,'Caption',v,12,45,1,16,9,C.muted).Size=UDim2.new(1,-16,0,16); statLabels[i]=value
+end
+local details=label(overview,'Details','Результат: RBXLX + Lua + JSON\nСерверные данные и Terrain-воксели недоступны.',0,0,1,42,12,C.muted); details.Size=UDim2.new(1,-10,0,42)
+local settings=pages.settings
+label(settings,'FilterHeading','Фильтр по пути',0,2,1,23,15)
+label(settings,'FilterHint','Пустое поле включает всю выбранную область.',0,28,1,22,12,C.muted).Size=UDim2.new(1,-8,0,22)
+local filter=field(settings,'PathFilter',''); filter.Position=UDim2.fromOffset(0,58); filter.Size=UDim2.new(1,-6,0,44); filter.PlaceholderText='Например ReplicatedStorage.Shared'
+local toggleCard=frame(settings,'DecompilerCard'); toggleCard.Position=UDim2.fromOffset(0,118); toggleCard.Size=UDim2.new(1,-6,0,78)
+label(toggleCard,'Title','Декомпиляция',14,12,1,22,15).Size=UDim2.new(1,-95,0,22)
+label(toggleCard,'Hint',fs.decompile and 'Получать недоступный Source' or 'Функция decompile отсутствует',14,38,1,28,11,C.muted).Size=UDim2.new(1,-95,0,28)
+local dc=button(toggleCard,'DecompilerToggle','ВКЛ',0,18,62,40,Color3.fromRGB(49,41,79)); dc.Position=UDim2.new(1,-76,0,18); dc.TextColor3=C.accent
+connect(dc.Activated,function() if busy then return end; decompileEnabled=not decompileEnabled; dc.Text=decompileEnabled and 'ВКЛ' or 'ВЫКЛ'; dc.TextColor3=decompileEnabled and C.accent or C.muted end)
+label(settings,'LimitHeading','Лимит объектов',0,212,1,22,15)
+label(settings,'LimitHint','0 — без ограничения числа объектов',0,238,1,20,12,C.muted).Size=UDim2.new(1,-8,0,20)
+local limit=field(settings,'ObjectLimit','0'); limit.Position=UDim2.fromOffset(0,266); limit.Size=UDim2.new(1,-6,0,44)
+label(settings,'BudgetHeading','Бюджет исходников, МиБ',0,326,1,22,15)
+local bytes=field(settings,'SourceBudget','64'); bytes.Position=UDim2.fromOffset(0,358); bytes.Size=UDim2.new(1,-6,0,44)
+local caps=frame(settings,'Capabilities'); caps.Position=UDim2.fromOffset(0,418); caps.Size=UDim2.new(1,-6,0,105)
+label(caps,'Title','ВОЗМОЖНОСТИ ИСПОЛНИТЕЛЯ',12,10,1,20,10,C.muted).Size=UDim2.new(1,-24,0,20)
+label(caps,'Storage',(fs.writefile and fs.makefolder) and '●  Запись файлов доступна' or '●  Нет writefile / makefolder',12,37,1,22,13,(fs.writefile and fs.makefolder) and C.green or C.red).Size=UDim2.new(1,-24,0,22)
+label(caps,'Append',fs.appendfile and '●  Пакетная запись больших XML' or '●  XML-буфер ограничен 32 МиБ',12,66,1,22,12,C.muted).Size=UDim2.new(1,-24,0,22)
+settings.CanvasSize=UDim2.fromOffset(0,535)
+local results=pages.results
+local resultCard=frame(results,'ResultCard'); resultCard.Size=UDim2.new(1,-6,0,114)
+local resultHeading=label(resultCard,'ResultHeading','Здесь появится результат',16,14,1,25,19); resultHeading.Size=UDim2.new(1,-32,0,25); resultHeading.Font=Enum.Font.GothamBold
+local summary=label(resultCard,'Summary','Запусти экспорт. Счётчики и путь сохранятся\nна этом экране до закрытия окна.',16,49,1,48,13,C.muted); summary.Size=UDim2.new(1,-32,0,48)
+label(results,'PathHeading','ПАПКА РЕЗУЛЬТАТА',0,133,1,19,11,C.muted)
+local outputBox=field(results,'OutputPath','Путь появится после запуска'); outputBox.Position=UDim2.fromOffset(0,163); outputBox.Size=UDim2.new(1,-6,0,44); outputBox.TextEditable=false
+local copy=button(results,'CopyPath','Копировать путь',0,221,200,44)
+local logBox=frame(results,'Log'); logBox.Position=UDim2.fromOffset(0,283); logBox.Size=UDim2.new(1,-6,0,158)
+label(logBox,'Heading','ПОСЛЕДНЯЯ ОПЕРАЦИЯ',12,10,1,20,10,C.muted).Size=UDim2.new(1,-24,0,20)
+local logLabel=label(logBox,'LogText','Ожидание запуска',12,37,1,106,12,C.muted); logLabel.Size=UDim2.new(1,-24,0,106); logLabel.TextYAlignment=Enum.TextYAlignment.Top
+results.CanvasSize=UDim2.fromOffset(0,455)
+local footer=make('Frame','Footer',panel,{Position=UDim2.new(0,0,1,-91),Size=UDim2.new(1,0,0,91),BackgroundColor3=C.bg,BorderSizePixel=0})
+local track=make('Frame','ProgressTrack',footer,{Position=UDim2.fromOffset(16,0),Size=UDim2.new(1,-32,0,3),BackgroundColor3=C.line,BorderSizePixel=0}); round(track,2)
+local fill=make('Frame','Progress',track,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.accent,BorderSizePixel=0}); round(fill,2)
+local status=label(footer,'Status','Готов к запуску',16,11,1,18,12,C.muted); status.Size=UDim2.new(1,-32,0,18); status.TextWrapped=false; status.TextTruncate=Enum.TextTruncate.AtEnd
+local start=button(footer,'Start','Начать экспорт',16,37,230,42,Color3.fromRGB(112,87,211))
+make('UIGradient','Gradient',start,{Color=ColorSequence.new(Color3.fromRGB(157,124,255),Color3.fromRGB(111,93,230)),Rotation=0})
+local stop=button(footer,'Stop','Стоп',0,37,86,42); stop.TextColor3=C.muted
+local bubble=button(gui,'Restore','AERO',16,120,78,46,Color3.fromRGB(49,41,79)); bubble.Visible=false; outline(bubble,C.accent)
 local function show() panel.Visible=true; bubble.Visible=false end
-env[key]={show=show}
-local function cleanup() alive=false; for _,c in ipairs(connections) do c:Disconnect() end; gui:Destroy(); env[key]=nil end
+local function cleanup()
+    if not alive then return end; alive=false
+    for _,c in ipairs(connections) do c:Disconnect() end
+    gui:Destroy(); env[key]=nil
+end
+env[key]={show=show,version=VERSION}
 connect(mini.Activated,function() panel.Visible=false; bubble.Visible=true end)
 connect(bubble.Activated,show)
-connect(close.Activated,function() if busy then stopped=true; closeAfter=true; status.Text='Остановка и завершение файлов…' else cleanup() end end)
-connect(stop.Activated,function() if busy then stopped=true; status.Text='Завершаю файлы…' end end)
-connect(copy.Activated,function() if output~='' then if fs.clipboard then pcall(fs.clipboard,output); status.Text='Путь скопирован' else status.Text='Копирование недоступно, путь указан ниже' end end end)
-local drag,origin,initial
-connect(top.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=i; origin=i.Position; initial=panel.Position end end)
-connect(UIS.InputChanged,function(i) if drag and (i==drag or i.UserInputType==Enum.UserInputType.MouseMovement) then local d=i.Position-origin; panel.Position=UDim2.new(initial.X.Scale,initial.X.Offset+d.X,initial.Y.Scale,initial.Y.Offset+d.Y) end end)
-connect(UIS.InputEnded,function(i) if i==drag or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil end end)
-local function fit() local cam=workspace.CurrentCamera; if cam then local v=cam.ViewportSize; scale.Scale=math.min(1,math.max(.38,math.min((v.X-24)/510,(v.Y-24)/510))) end end
-connect(gui:GetPropertyChangedSignal('AbsoluteSize'),fit); fit()
+connect(close.Activated,function() if busy then stopped=true; closeAfter=true; status.Text='Завершаю файлы перед закрытием…' else cleanup() end end)
+connect(stop.Activated,function() if busy then stopped=true; status.Text='Остановка · завершаю структуру файлов…' end end)
+connect(copy.Activated,function()
+    if output=='' then status.Text='Сначала выполни экспорт'; return end
+    if not fs.clipboard then status.Text='Буфер недоступен · путь можно выделить'; return end
+    local ok=pcall(fs.clipboard,output); status.Text=ok and 'Путь скопирован' or 'Не удалось скопировать путь'
+end)
+local dragging,origin,initial
+local function viewport()
+    local area=gui.AbsoluteSize
+    if area and area.X>0 and area.Y>0 then return area end
+    local cam=workspace.CurrentCamera; return cam and cam.ViewportSize or Vector2.new(800,600)
+end
+local function clampPosition(x,y)
+    local v=viewport(); local w,h=panel.Size.X.Offset,panel.Size.Y.Offset
+    return math.max(w/2+8,math.min(v.X-w/2-8,x)),math.max(h/2+8,math.min(v.Y-h/2-8,y))
+end
+connect(header.InputBegan,function(i)
+    if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=i; origin=i.Position; initial=panel.AbsolutePosition+panel.AbsoluteSize/2 end
+end)
+connect(UIS.InputChanged,function(i)
+    if dragging and (i==dragging or i.UserInputType==Enum.UserInputType.MouseMovement) then local d=i.Position-origin; local x,y=clampPosition(initial.X+d.X,initial.Y+d.Y); panel.Position=UDim2.fromOffset(x,y) end
+end)
+connect(UIS.InputEnded,function(i) if i==dragging or i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=nil end end)
+connect(UIS.WindowFocusReleased,function() dragging=nil end)
+local function layout()
+    local v=viewport()
+    local w=math.max(280,math.min(760,v.X-24)); local h=math.max(250,math.min(650,v.Y-40))
+    if v.X<304 then w=math.max(180,v.X-16) end
+    if v.Y<290 then h=math.max(180,v.Y-24) end
+    panel.Size=UDim2.fromOffset(w,h); panel.Position=UDim2.fromScale(.5,.5)
+    mini.Position=UDim2.new(1,-100,0,13); close.Position=UDim2.new(1,-54,0,13)
+    title.Size=UDim2.new(1,-180,0,23); title.TextSize=w<380 and 14 or 18
+    subtitle.Size=UDim2.new(1,-180,0,17)
+    for i,k in ipairs({'export','settings','results'}) do tabs[k].Position=UDim2.new((i-1)/3,0,0,0); tabs[k].Size=UDim2.new(1/3,-6,0,38); tabs[k].TextSize=w<350 and 12 or 14 end
+    local compact=w<540
+    for i,k in ipairs({'full','map','scripts'}) do
+        local card=modeCards[k]; local d=modeDescriptions[k]
+        if compact then
+            card.Position=UDim2.fromOffset(0,132+(i-1)*76); card.Size=UDim2.new(1,-6,0,66)
+            d.index.Position=UDim2.fromOffset(13,24); d.title.Position=UDim2.fromOffset(50,8); d.title.Size=UDim2.new(1,-62,0,23); d.desc.Position=UDim2.fromOffset(50,33); d.desc.Size=UDim2.new(1,-62,0,23)
+        else
+            card.Position=UDim2.new((i-1)/3,0,0,132); card.Size=UDim2.new(1/3,-9,0,104)
+            d.index.Position=UDim2.fromOffset(12,10); d.title.Position=UDim2.fromOffset(12,34); d.title.Size=UDim2.new(1,-24,0,23); d.desc.Position=UDim2.fromOffset(12,63); d.desc.Size=UDim2.new(1,-24,0,29)
+        end
+    end
+    local y=compact and 368 or 252
+    live.Position=UDim2.fromOffset(0,y); live.Size=UDim2.new(1,-6,0,80)
+    details.Position=UDim2.fromOffset(0,y+95); overview.CanvasSize=UDim2.fromOffset(0,y+150)
+    start.Size=UDim2.new(1,-134,0,42); stop.Position=UDim2.new(1,-102,0,37)
+end
+connect(gui:GetPropertyChangedSignal('AbsoluteSize'),layout)
+connect(workspace:GetPropertyChangedSignal('CurrentCamera'),layout)
+local cameraConnection
+local function watchCamera()
+    if cameraConnection then cameraConnection:Disconnect() end
+    local cam=workspace.CurrentCamera
+    if cam then cameraConnection=connect(cam:GetPropertyChangedSignal('ViewportSize'),layout) end
+    layout()
+end
+connect(workspace:GetPropertyChangedSignal('CurrentCamera'),watchCamera)
+watchCamera(); selectTab('export')
+local function lock(locked)
+    start.Text=locked and 'Экспорт выполняется…' or 'Начать экспорт'; start.AutoButtonColor=not locked; start.BackgroundTransparency=locked and .5 or 0
+    stop.TextColor3=locked and C.red or C.muted
+    filter.TextEditable=not locked; limit.TextEditable=not locked; bytes.TextEditable=not locked
+    for _,b in pairs(modeCards) do b.AutoButtonColor=not locked end
+    dc.AutoButtonColor=not locked
+end
+local function update(phase,n,p,r)
+    if not alive then return end
+    lastPhase=phase; lastReport=r
+    statLabels[1].Text=tostring(r.objects>0 and r.objects or n); statLabels[2].Text=tostring(r.scripts); statLabels[3].Text=tostring(r.sources)
+    status.Text=phase..'  ·  '..string.format('%.0f с',os.clock()-started)
+    logLabel.Text=phase..'\n'..tostring(p)
+    if r.exportTotal and r.exportTotal>0 and phase~='Сбор объектов' then fill.Size=UDim2.fromScale(math.min(1,r.objects/r.exportTotal),1)
+    else fill.Size=UDim2.fromScale(0,1) end
+end
 local engine=buildEngine({game=game,gui=gui,typeof=typeof,new=Instance.new,json=function(v) return Http:JSONEncode(v) end,tags=function(o) return Collection:GetTags(o) end,
     writefile=fs.writefile,appendfile=fs.appendfile,makefolder=fs.makefolder,decompile=fs.decompile,clock=os.clock,wait=function() task.wait() end,spawn=task.spawn})
 connect(start.Activated,function()
     if busy then return end
-    if not fs.writefile or not fs.makefolder then status.Text='Нет writefile / makefolder в исполнителе'; return end
-    local maxObjects=tonumber(limit.Text); local maxMB=tonumber(bytes.Text)
-    if not maxObjects or maxObjects<0 or maxObjects%1~=0 or not maxMB or maxMB<1 or maxMB>512 then status.Text='Объекты ≥ 0, исходники от 1 до 512 МБ'; return end
-    busy=true; stopped=false; start.Text='ИДЁТ ЭКСПОРТ'; status.Text='Подготовка…'
-    output='AeroDump_'..tostring(game.PlaceId)..'_'..os.date('!%Y%m%d_%H%M%S')..'_'..Http:GenerateGUID(false):sub(1,8); outputBox.Text=output
+    if not fs.writefile or not fs.makefolder then status.Text='Нет writefile / makefolder'; selectTab('settings'); return end
+    local maxObjects,maxMB=tonumber(limit.Text),tonumber(bytes.Text)
+    if not maxObjects or maxObjects~=maxObjects or maxObjects==math.huge or maxObjects<0 or maxObjects%1~=0 or not maxMB or maxMB~=maxMB or maxMB<1 or maxMB>512 then status.Text='Проверь лимиты · объекты ≥ 0, исходники 1–512 МиБ'; selectTab('settings'); return end
+    busy=true; stopped=false; runState='running'; started=os.clock(); fill.Size=UDim2.fromScale(0,1); fill.BackgroundColor3=C.accent; lock(true); selectTab('export')
+    for _,l in ipairs(statLabels) do l.Text='0' end
+    resultHeading.Text='Экспорт выполняется'; summary.Text='Текущий результат будет здесь после завершения.'
+    output='AeroDump_'..tostring(game.PlaceId)..'_'..os.date('!%Y%m%d_%H%M%S')..'_'..Http:GenerateGUID(false):sub(1,8); outputBox.Text=output; status.Text='Подготовка…'
     local cfg={output=output,mode=mode,filter=filter.Text,objectLimit=maxObjects,sources=true,decompile=decompileEnabled,decompileTimeout=8,sourceLimitBytes=4*1024*1024,totalSourceLimitBytes=math.floor(maxMB*1024*1024),fallbackBufferBytes=32*1024*1024,metadataChunk=100}
     task.spawn(function()
-        local ok,result=xpcall(function() return engine.run(cfg,function(phase,n,p,r)
-            if not alive then return end; status.Text=phase; path.Text=p; count.Text=string.format('Объекты %d  /  Скрипты %d  /  Исходники %d',n,r.scripts,r.sources)
-        end,function() return stopped end) end,function(e) return tostring(e) end)
+        local ok,r=xpcall(function() return engine.run(cfg,update,function() return stopped end) end,function(e) return tostring(e) end)
         busy=false
-        if alive then
-            start.Text='НАЧАТЬ ДАМП'
-            if ok then status.Text=result.status=='complete_client_snapshot' and 'Готово · клиентский снимок' or 'Сохранён частичный дамп'; count.Text=string.format('%d объектов · %d/%d исходников · %.1f с',result.objects,result.sources,result.scripts,result.elapsedSeconds)
-            else
-                if fs.writefile then pcall(fs.writefile,output..'/ERROR.txt',result..'\nExport incomplete. See manifest.json and existing metadata chunks.') end
-                status.Text='Ошибка · см. ERROR.txt'; path.Text=result; warn('[Aero Dumper] '..result..' | '..output) end
-            if closeAfter then cleanup() end
+        if not alive then return end
+        lock(false)
+        if ok then
+            runState=r.status=='complete_client_snapshot' and 'complete' or 'partial'; fill.Size=UDim2.fromScale(1,1); fill.BackgroundColor3=runState=='complete' and C.green or C.accent
+            resultHeading.Text=runState=='complete' and 'Снимок сохранён' or 'Частичный дамп сохранён'
+            summary.Text=string.format('%d объектов  ·  %d/%d исходников\n%.1f с  ·  %.2f МиБ исходников',r.objects,r.sources,r.scripts,r.elapsedSeconds,r.sourceBytes/1048576)
+            status.Text=resultHeading.Text; update('Готово',r.objects,output,r); status.Text=resultHeading.Text
+            logLabel.Text=string.format('Статус: %s\nПропуски: %d · Ошибки: %d\n%s',r.status,r.skipped,r.errors,output)
+        else
+            runState='error'; resultHeading.Text='Экспорт остановлен ошибкой'; summary.Text='Подробности ниже и в ERROR.txt, если файл удалось записать.'; status.Text='Ошибка экспорта'; fill.BackgroundColor3=C.red; logLabel.Text=r
+            pcall(fs.writefile,output..'/ERROR.txt',r..'\nExport incomplete. See manifest.json.'); warn('[Aero Dumper] '..r)
         end
+        selectTab('results')
+        if closeAfter then cleanup() end
     end)
 end)
