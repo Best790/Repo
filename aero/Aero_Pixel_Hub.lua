@@ -1,0 +1,626 @@
+-- Aero Pixel Hub 2.0.0
+-- Source evidence from client dumps of place versions 941 and 947.
+-- No offsets, signatures or guessed remote names are used.
+-- BEGIN ENGINE: isolated from rendering for repeatable tests.
+local function createEngine(D)
+    local E = {
+        cfg = {interval=3, maxCalls=30, gemFloor=0, tokenFloor=0, summonBudget=1000,
+            crestBudget=20, target='', hero='', banner='', stage=1, difficulty=1,
+            winLimit=0, slot=1, rarity=1, goal=10000, stopTarget=true, retries=false,
+            awakeningNotice=false, rewardNotice=false, wishlist={}},
+        jobs={}, history={}, log={}, wins=0, losses=0, calls=0, closed=false,
+        generation=0, busy=false, started=D.now(), native={}, changed=false,
+    }
+    function E:message(s)
+        self.log[#self.log+1]=tostring(s)
+        if #self.log>50 then table.remove(self.log,1) end
+        if self.onMessage then self.onMessage(tostring(s)) end
+    end
+    function E:data()
+        local data=D.data()
+        assert(type(data)=='table' and type(data.owned)=='table', 'Данные игрока ещё не загружены')
+        return data
+    end
+    function E:call(remote,...)
+        assert(not self.closed,'Хаб закрыт')
+        local reply=D.call(remote,...)
+        self.calls=self.calls+1
+        assert(type(reply)=='table','Нет ответа '..remote..'. Повтор отключён')
+        assert(reply.ok==true,tostring(reply.msg or ('Сервер отклонил '..remote)))
+        return reply
+    end
+    function E:event(name,...)
+        assert(not self.closed,'Хаб закрыт')
+        D.event(name,...)
+        self.calls=self.calls+1
+    end
+    function E:hero()
+        local data=self:data(); local key=self.cfg.hero
+        assert(type(key)=='string' and D.defs.Chars[key] and data.owned[key]~=nil,'Выбери принадлежащего тебе героя')
+        return key,data
+    end
+    function E:setting(name,value)
+        local data=self:data()
+        if self.native[name]==nil then self.native[name]={value=data[name]} end
+        self:event('Setting',name,value)
+        self:message(name..' — команда отправлена, подтверждение смотри в данных игры')
+    end
+    function E:story(mode) self:setting('storyAuto',mode) end
+    function E:startStage()
+        local d=self:data()
+        local stage,diff=self.cfg.stage,self.cfg.difficulty
+        assert(D.story.Diffs[diff] and D.story.Stages[stage],'Нет такого этапа или сложности')
+        assert(D.story.DiffUnlocked(d,diff) and D.story.Unlocked(D.story.Prog(d,diff),stage),'Этап закрыт')
+        return self:call('Story','start',stage,diff)
+    end
+    function E:continueStory()
+        local diff,stage=D.story.Continue(self:data())
+        self.cfg.stage,self.cfg.difficulty=stage,diff
+        return self:startStage()
+    end
+    function E:saveTeam()
+        local d=self:data(); assert(self.cfg.slot>=1 and self.cfg.slot<=D.defs.TeamSlots,'Неверный слот')
+        local team={}; for i,k in ipairs(d.team or {}) do team[i]=k end
+        assert(#team>0,'Команда пуста')
+        self:event('TeamSave',self.cfg.slot,team)
+    end
+    function E:loadTeam()
+        local d=self:data(); assert(self.cfg.slot>=1 and self.cfg.slot<=D.defs.TeamSlots,'Неверный слот'); local team=d.teams and d.teams[self.cfg.slot]
+        assert(type(team)=='table' and #team>0,'Слот команды пуст')
+        self:event('TeamSlot',self.cfg.slot,nil,nil)
+    end
+    function E:wishlist()
+        local key=self:hero(); self.cfg.wishlist[key]=not self.cfg.wishlist[key] or nil
+        self:message(key..(self.cfg.wishlist[key] and ' добавлен в избранное' or ' удалён из избранного'))
+    end
+    function E:awaken()
+        local key,d=self:hero(); local ready,reason=D.defs.CanAwaken(d,key)
+        assert(ready,reason or 'Условия пробуждения не выполнены')
+        return self:call('Evolve',key)
+    end
+    function E:compare(a,b)
+        local d=self:data(); local ga,gb=(d.gear or {})[a],(d.gear or {})[b]
+        assert(type(ga)=='table' and type(gb)=='table','Выбери два ID из своего снаряжения')
+        return a..' — '..D.equip.Text(ga)..'\n'..b..' — '..D.equip.Text(gb)
+    end
+    function E:addHistory(text)
+        self.history[#self.history+1]=text
+        if #self.history>100 then table.remove(self.history,1) end
+    end
+    function E:begin(name)
+        assert(not self.closed,'Хаб закрыт')
+        self:data()
+        if self.jobs[name] then self.jobs[name]=nil; self:message(name..' остановлен'); return end
+        local j={n=0,spent=0,next=0,startGems=tonumber(self:data().gems) or 0,startTokens=tonumber(self:data().crestTokens) or 0}
+        if name=='summon' then
+            assert(D.roll,'Функция призыва игры не найдена')
+            assert(self.cfg.banner~='', 'Выбери баннер')
+            local tier=D.tier()
+            assert(type(tier)=='table','Не удалось определить стоимость выбранного luck tier')
+            local found
+            for _,b in ipairs(D.defs.Banners) do if b.id==self.cfg.banner then found=b end end
+            assert(found and D.defs.BannerLive(found,D.serverNow()),'Баннер сейчас недоступен')
+            j.banner=found
+        elseif name=='crest' or name=='dupe' then j.hero=self:hero()
+        end
+        self.jobs[name]=j
+        self:message(name..' запущен')
+    end
+    function E:stop()
+        self.generation=self.generation+1
+        self.jobs={}; self.cfg.retries=false; self.cfg.winLimit=0
+        for name in pairs(self.native) do D.event('Setting',name,false) end
+        self.native={}
+        self:message('Все запущенные хабом действия остановлены')
+    end
+    function E:close()
+        self:stop(); self.closed=true
+    end
+    function E:result(kind,p)
+        if kind~='storyend' or type(p)~='table' or type(p.win)~='boolean' then return end
+        if p.win then self.wins=self.wins+1 else self.losses=self.losses+1 end
+        if self.cfg.winLimit>0 and self.wins>=self.cfg.winLimit then self:stop(); return end
+        if not p.win and self.cfg.retries then self.jobs.retry={n=0,next=D.now()+6} end
+    end
+    function E:snapshot()
+        local d=self:data()
+        if not self.base then self.base={gems=tonumber(d.gems) or 0,ore=tonumber(d.ore) or 0} end
+        local seconds=math.max(1,D.now()-self.started)
+        return {seconds=seconds,gems=tonumber(d.gems) or 0,ore=tonumber(d.ore) or 0,
+            gemRate=((tonumber(d.gems) or 0)-self.base.gems)*3600/seconds,
+            oreRate=((tonumber(d.ore) or 0)-self.base.ore)*3600/seconds}
+    end
+    function E:step(name,j)
+        if name=='daily' then
+            local ready=D.meta.Claimable(self:data())
+            if ready.daily then self:call('Claim','daily') end
+        elseif name=='quests' then
+            local ready=D.meta.Claimable(self:data())
+            if ready.missions or ready.milestones or ready.index then self:call('Claim','all') end
+        elseif name=='guild' then
+            local view=self:call('Guild','view')
+            if not view.checked then self:call('Guild','checkin') end
+        elseif name=='retry' then self:call('Story','retry',nil,nil); self.jobs[name]=nil
+        elseif name=='dupe' then
+            self:call('Level','dupe',j.hero)
+        elseif name=='crest' then
+            local d=self:data()
+            assert(not d.crestPending,'Есть невыбранный crest — сначала оставь или замени его в игре')
+            local cost=D.crests.RollCost
+            assert(type(cost)=='number' and cost>0,'Неизвестна стоимость crest')
+            assert(math.min(tonumber(d.crestTokens) or 0,j.startTokens-j.spent)-cost>=self.cfg.tokenFloor,'Достигнут остаток crest tokens')
+            assert(j.spent+cost<=self.cfg.crestBudget,'Достигнут бюджет crest tokens')
+            assert(D.crests.Rarities[self.cfg.rarity],'Неверная редкость crest')
+            local reply=self:call('Crest','auto',{j.hero,self.cfg.rarity})
+            j.spent=j.spent+cost
+            local res=reply.res
+            assert(type(res)=='table','Неизвестный ответ Crest.auto')
+            if res.hit or res.out or res.pending then
+                self.jobs[name]=nil
+                self:message('Crest остановлен: '..tostring(res.crest or 'нет токенов')..'. Выбор результата — в игровом окне')
+            end
+        elseif name=='summon' then
+            local d=self:data()
+            if self.cfg.stopTarget and self.cfg.target~='' and (d.owned or {})[self.cfg.target]~=nil then
+                self.jobs[name]=nil; self:message('Нужный герой уже есть'); return
+            end
+            local tier=D.tier()
+            local cost=D.defs.SummonCost(nil,1,nil,tier,j.banner)
+            assert(type(cost)=='number' and cost>0,'Не удалось проверить цену призыва')
+            assert(j.spent+cost<=self.cfg.summonBudget,'Достигнут бюджет призыва')
+            assert(math.min(tonumber(d.gems) or 0,j.startGems-j.spent)-cost>=self.cfg.gemFloor,'Достигнут остаток gems')
+            local before={}; for key in pairs(d.owned) do before[key]=true end
+            local beforeGems=d.gems
+            local token=self.generation
+            D.roll(1,j.banner.id)
+            -- Reserve full quoted cost even if income arrives at the same time.
+            j.spent=j.spent+cost
+            local deadline=D.now()+10
+            local observed=false
+            repeat
+                if self.closed or token~=self.generation or self.jobs[name]~=j then return end
+                local current=self:data()
+                if current.gems~=beforeGems then observed=true end
+                for key in pairs(current.owned) do
+                    if not before[key] then self:addHistory('Новый герой / '..key); observed=true; before[key]=true end
+                end
+                if observed then break end
+                D.wait(0.1)
+            until D.now()>=deadline
+            assert(observed,'Нет обновления данных после призыва. Автопризыв остановлен')
+        else error('Неизвестное действие '..name) end
+        j.n=j.n+1
+        if j.n>=self.cfg.maxCalls then self.jobs[name]=nil; self:message(name..' — лимит итераций') end
+    end
+    function E:tick()
+        if self.closed or self.busy then return end
+        for name,j in pairs(self.jobs) do
+            if D.now()>=j.next then
+                self.busy=true
+                j.next=D.now()+((name=='daily' or name=='quests' or name=='guild') and 60 or self.cfg.interval)
+                local token=self.generation
+                D.spawn(function()
+                    local ok,err=pcall(function() self:step(name,j) end)
+                    self.busy=false
+                    if not ok and not self.closed and token==self.generation then
+                        self.jobs[name]=nil; self:message(name..' — '..tostring(err))
+                    end
+                end)
+                break
+            end
+        end
+    end
+    return E
+end
+-- END ENGINE
+
+-- BEGIN UI
+local Players=game:GetService('Players')
+local Run=game:GetService('RunService')
+local Input=game:GetService('UserInputService')
+local RS=game:GetService('ReplicatedStorage')
+local Http=game:GetService('HttpService')
+local me=Players.LocalPlayer
+assert(me and Run:IsClient(),'Запусти внутри клиента Roblox')
+assert(game.GameId==10774764208,'Aero Pixel — открой Anime Pixel Legends')
+local pg=me:WaitForChild('PlayerGui',15); assert(pg,'Нет PlayerGui')
+for _,name in ipairs({'AeroPixelHub_v1','AeroPlayerESP_v1','AeroPixelHub_v2'}) do
+    local old=pg:FindFirstChild(name)
+    if old then
+        local stop=old:FindFirstChild('Stop')
+        assert(stop and stop:IsA('BindableEvent'),'Не удалось остановить старую копию / '..name)
+        stop:Fire()
+    end
+end
+local gui=Instance.new('ScreenGui')
+gui.Name='AeroPixelHub_v2'; gui.ResetOnSpawn=false; gui.DisplayOrder=120; gui.Parent=pg
+local alive=true
+local engine,modules
+local connections,cleanup={},{}
+local function on(signal,callback)
+    local c=signal:Connect(callback); connections[#connections+1]=c; return c
+end
+local function make(class,parent,props)
+    local o=Instance.new(class); for k,v in pairs(props or {}) do o[k]=v end; o.Parent=parent; return o
+end
+local function round(o,r) make('UICorner',o,{CornerRadius=UDim.new(0,r or 12)}) end
+local C={bg=Color3.fromRGB(18,20,32),card=Color3.fromRGB(31,34,51),accent=Color3.fromRGB(151,115,255),
+    text=Color3.fromRGB(240,242,255),muted=Color3.fromRGB(154,163,190),red=Color3.fromRGB(255,127,147)}
+local function label(parent,value,pos,size,textSize,color)
+    return make('TextLabel',parent,{Text=value,Position=pos,Size=size,TextSize=textSize or 13,
+        TextColor3=color or C.text,Font=Enum.Font.Gotham,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left})
+end
+local function button(parent,value,pos,size)
+    local b=make('TextButton',parent,{Text=value,Position=pos,Size=size,Font=Enum.Font.GothamBold,TextSize=12,
+        TextColor3=C.text,BackgroundColor3=C.card,BorderSizePixel=0}); round(b,10); return b
+end
+local host=make('Frame',gui,{BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
+local panel=make('Frame',host,{Name='Panel',Size=UDim2.fromOffset(480,500),BackgroundColor3=C.bg,BorderSizePixel=0,ClipsDescendants=true})
+round(panel,18)
+make('UIStroke',panel,{Color=Color3.fromRGB(74,64,105),Thickness=1})
+make('UIGradient',panel,{Color=ColorSequence.new(Color3.fromRGB(50,40,75),C.bg),Rotation=35})
+local scale=make('UIScale',panel,{Scale=1})
+local header=make('Frame',panel,{Size=UDim2.fromOffset(350,68),BackgroundTransparency=1,Active=true})
+local title=label(header,'AERO / PIXEL',UDim2.fromOffset(20,10),UDim2.fromOffset(320,30),24); title.Font=Enum.Font.GothamBold
+label(header,'GAME ADAPTER 2.0  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
+local mini=button(panel,'−',UDim2.fromOffset(372,18),UDim2.fromOffset(38,38))
+local close=button(panel,'×',UDim2.fromOffset(420,18),UDim2.fromOffset(38,38))
+local bubble=button(host,'AERO',UDim2.fromOffset(12,90),UDim2.fromOffset(76,46)); bubble.Visible=false
+local status=label(panel,'Загрузка интерфейса…',UDim2.new(0,20,1,-39),UDim2.new(1,-40,0,30),10,C.muted)
+status.TextWrapped=true
+local function notify(s) if alive then status.Text=tostring(s) end end
+local function execute(fn)
+    task.spawn(function()
+        local ok,result=pcall(fn)
+        if not ok then notify(result) elseif result~=nil then notify(result) end
+    end)
+end
+local function ready() assert(engine,'Адаптер ещё не готов'); return engine end
+local function shutdown()
+    if not alive then return end
+    if engine then pcall(function() engine:close() end) end
+    alive=false
+    for _,c in ipairs(connections) do c:Disconnect() end
+    for _,f in ipairs(cleanup) do pcall(f) end
+    gui:Destroy()
+end
+on(make('BindableEvent',gui,{Name='Stop'}).Event,shutdown)
+on(gui.Destroying,shutdown)
+on(close.Activated,shutdown)
+on(mini.Activated,function() panel.Visible=false; bubble.Visible=true end)
+on(bubble.Activated,function() panel.Visible=true; bubble.Visible=false end)
+local pages,tabs={},{}
+local tabbar=make('Frame',panel,{Position=UDim2.fromOffset(16,80),Size=UDim2.new(1,-32,0,40),BackgroundTransparency=1})
+for i,name in ipairs({'Бой','Герои','Награды','Статистика','Настройки'}) do
+    local index=i
+    tabs[i]=button(tabbar,name,UDim2.new((i-1)/5,2,0,0),UDim2.new(1/5,-4,1,0))
+    pages[i]=make('ScrollingFrame',panel,{Name='Page'..i,Position=UDim2.fromOffset(16,132),Size=UDim2.new(1,-32,1,-188),
+        BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+        ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=C.accent,Visible=i==1})
+    make('UIListLayout',pages[i],{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+    make('UIPadding',pages[i],{PaddingRight=UDim.new(0,6),PaddingBottom=UDim.new(0,6)})
+    tabs[i].BackgroundColor3=i==1 and C.accent or C.card
+    on(tabs[i].Activated,function()
+        for j,p in ipairs(pages) do p.Visible=j==index; tabs[j].BackgroundColor3=j==index and C.accent or C.card end
+    end)
+end
+local order=0
+local function row(page,height)
+    order=order+1
+    local r=make('Frame',pages[page],{Size=UDim2.new(1,0,0,height or 68),BackgroundColor3=C.card,BorderSizePixel=0,LayoutOrder=order})
+    round(r,12); return r
+end
+local function information(page,text,height)
+    local r=row(page,height or 72)
+    local l=label(r,text,UDim2.fromOffset(12,8),UDim2.new(1,-24,1,-16),11,C.muted)
+    l.TextWrapped=true; l.TextYAlignment=Enum.TextYAlignment.Top
+    return l
+end
+local paints={}
+local configFields={}
+local function action(page,title,desc,caption,fn)
+    local r=row(page)
+    label(r,title,UDim2.fromOffset(12,8),UDim2.new(1,-137,0,23),13)
+    local d=label(r,desc,UDim2.fromOffset(12,33),UDim2.new(1,-137,0,27),9,C.muted); d.TextWrapped=true
+    local b=button(r,caption,UDim2.new(1,-118,0,12),UDim2.fromOffset(106,42))
+    local inflight=false
+    on(b.Activated,function()
+        if inflight then return end
+        inflight=true
+        task.spawn(function()
+            local ok,result=pcall(fn)
+            inflight=false
+            if not ok then notify(result) elseif result~=nil then notify(result) end
+        end)
+    end)
+    return b
+end
+local function toggle(page,title,desc,get,set)
+    local b=action(page,title,desc,'ВЫКЛ',function() set(not get()) end)
+    local function paint()
+        local ok,value=pcall(get)
+        b.Text=ok and value and 'ВКЛ' or 'ВЫКЛ'
+        b.BackgroundColor3=ok and value and C.accent or Color3.fromRGB(52,56,77)
+    end
+    paints[#paints+1]=paint; paint()
+    return b
+end
+local function field(page,title,default,apply)
+    local r=row(page,80)
+    label(r,title,UDim2.fromOffset(12,6),UDim2.new(1,-24,0,23),12)
+    local box=make('TextBox',r,{Text=tostring(default),ClearTextOnFocus=false,Position=UDim2.fromOffset(12,34),Size=UDim2.new(1,-24,0,34),
+        BackgroundColor3=C.bg,TextColor3=C.text,Font=Enum.Font.Code,TextSize=12,BorderSizePixel=0,TextTruncate=Enum.TextTruncate.AtEnd})
+    round(box,8)
+    on(box.FocusLost,function() execute(function() apply(box.Text) end) end)
+    return box
+end
+local function numeric(page,title,key,value,low,high)
+    local box=field(page,title,value,function(text)
+        local n=tonumber(text); assert(n and n==n and n>=low and n<=high and n%1==0,'Нужно целое '..low..'–'..high)
+        ready().cfg[key]=n; return 'Значение сохранено'
+    end)
+    configFields[key]=box
+    return box
+end
+information(1,'Автодействия выключены при запуске. Используются игровые интерфейсы из дампов, без firesignal и выбора кнопок.',70)
+action(1,'01 · Повтор этапа','Встроенный storyAuto = repeat','Повтор',function() ready():story('repeat') end)
+action(1,'02 · Следующий этап','Встроенный сюжетный авторежим','Автопроход',function() ready():story(true) end)
+action(1,'Отключить авторежим','Команда storyAuto = false','Выключить',function() ready():story(false) end)
+toggle(1,'03 · Повтор после поражения','Только событие storyend',function() return engine and engine.cfg.retries end,function(v) ready().cfg.retries=v end)
+numeric(1,'04 · Остановить после побед в этой сессии, 0 = выкл','winLimit',0,0,10000)
+local stageBox=numeric(1,'05 · Номер сюжетного этапа','stage',1,1,10000)
+local diffBox=numeric(1,'Сложность сюжета','difficulty',1,1,20)
+action(1,'Запустить выбранный этап','Проверяет открытие этапа','Начать',function() ready():startStage(); return 'Сервер принял запуск этапа' end)
+action(1,'Первый непройденный','Определяется Shared.Story.Continue','Продолжить',function() ready():continueStory(); stageBox.Text=tostring(engine.cfg.stage); diffBox.Text=tostring(engine.cfg.difficulty) end)
+local bannerButton
+bannerButton=action(2,'06 · Выбор баннера','Только действующие Defs.Banners','Выбрать',function()
+    local E=ready(); local live={}
+    for _,b in ipairs(modules.Defs.Banners) do if modules.Defs.BannerLive(b,modules.Clock.Now()) then live[#live+1]=b.id end end
+    assert(#live>0,'Нет доступных баннеров')
+    local index=1; for i,id in ipairs(live) do if id==E.cfg.banner then index=i%#live+1 end end
+    E.cfg.banner=live[index]; bannerButton.Text=E.cfg.banner; return 'Баннер / '..E.cfg.banner
+end)
+action(2,'Автопризыв x1','Текущий luck tier игры; есть бюджет','Старт/стоп',function() ready():begin('summon') end)
+local targetBox=field(2,'07 · Герой для остановки, внутренний ID','',function(s)
+    assert(s=='' or modules.Defs.Chars[s],'Неизвестный ID героя'); ready().cfg.target=s
+end)
+toggle(2,'Остановка по герою','Останавливается, если герой уже есть',function() return engine and engine.cfg.stopTarget end,function(v) ready().cfg.stopTarget=v end)
+numeric(2,'08 · Общий бюджет призывов, gems','summonBudget',1000,0,100000000)
+numeric(2,'Минимальный остаток gems','gemFloor',0,0,100000000)
+local heroBox=field(2,'Герой для crests и улучшений, внутренний ID','',function(s)
+    local E=ready(); assert(modules.Defs.Chars[s] and E:data().owned[s]~=nil,'Герой не найден в коллекции'); E.cfg.hero=s
+end)
+action(2,'Выбрать героя из коллекции','Листает твои ID героев','Следующий',function()
+    local E=ready(); local keys={}; for k in pairs(E:data().owned) do keys[#keys+1]=k end; table.sort(keys)
+    assert(#keys>0,'Коллекция пуста'); local i=1; for j,k in ipairs(keys) do if k==E.cfg.hero then i=j%#keys+1 end end
+    E.cfg.hero=keys[i]; heroBox.Text=keys[i]; return keys[i]..' / '..tostring(modules.Defs.Chars[keys[i]].name)
+end)
+action(2,'09 · Избранные герои','Локальный список хаба','Добавить',function() ready():wishlist() end)
+numeric(2,'10 · Слот команды','slot',1,1,20)
+action(2,'Сохранить текущую команду','Использует TeamSave','Сохранить',function() ready():saveTeam(); return 'Сохранение команды отправлено' end)
+action(2,'Применить слот','Использует TeamSlot','Применить',function() ready():loadTeam(); return 'Смена команды отправлена' end)
+action(2,'11 · Улучшать дубликатами','Level(dupe, hero). Не расходует XP-свитки','Старт/стоп',function() ready():begin('dupe') end)
+numeric(2,'12 · Минимальный остаток crest tokens','tokenFloor',0,0,1000000)
+numeric(2,'Бюджет переброса crest tokens','crestBudget',20,0,1000000)
+local gearA=field(2,'13 · ID первого предмета','',function() end)
+local gearB=field(2,'ID второго предмета','',function() end)
+local comparison=information(2,'Сравнение появится здесь',100)
+action(2,'Сравнить снаряжение','Текст характеристик Equip.Text','Сравнить',function() comparison.Text=ready():compare(gearA.Text,gearB.Text) end)
+action(2,'Показать ID снаряжения','Первые 20 предметов твоей сумки','Показать',function()
+    local keys={}; for k in pairs(ready():data().gear or {}) do keys[#keys+1]=tostring(k) end; table.sort(keys)
+    local t={}; for i=1,math.min(20,#keys) do t[i]=keys[i] end; comparison.Text=table.concat(t,', ')
+end)
+numeric(2,'14 · Минимальная редкость crest, ID','rarity',1,1,20)
+action(2,'Автопереброс crest','Останавливается на hit, out или pending','Старт/стоп',function() ready():begin('crest') end)
+toggle(2,'15 · Готовность пробуждения','Уведомляет без расхода материалов',function() return engine and engine.cfg.awakeningNotice end,function(v) ready().cfg.awakeningNotice=v end)
+action(2,'Пробудить выбранного героя','Проверяет Defs.CanAwaken, тратит материалы','Пробудить',function() ready():awaken(); return 'Сервер подтвердил пробуждение' end)
+action(3,'16 · Ежедневная награда','Проверка готовности раз в 60 секунд','Старт/стоп',function() ready():begin('daily') end)
+action(3,'17 · Задания и достижения','Claim(all) при готовности','Старт/стоп',function() ready():begin('quests') end)
+information(3,'18 · Офлайн-награды\nОтдельного вызова в полученных исходниках нет. Автосбор не реализован.',76)
+action(3,'19 · Гильдейская отметка','Guild(view), затем checkin при доступности','Старт/стоп',function() ready():begin('guild') end)
+toggle(3,'20 · Доступные награды','По Shared.Meta.Claimable',function() return engine and engine.cfg.rewardNotice end,function(v) ready().cfg.rewardNotice=v end)
+local statistics=information(4,'21–23 · Сессия, сюжетные победы и ресурсы/час\nОжидание данных игрока…',140)
+local history=information(4,'24 · Новые герои во время призыва\nИстория пуста. Повторные выпадения здесь не учитываются.',120)
+numeric(4,'25 · Цель по текущему количеству gems','goal',10000,1,100000000)
+local goalLabel=information(4,'Цель / —',44)
+local worldStatus=information(4,'Мировой босс / нажми «Обновить»',90)
+action(4,'Состояние мирового босса','Запрос WorldBoss(view)','Обновить',function()
+    local r=ready():call('WorldBoss','view'); worldStatus.Text='WorldBoss / '..Http:JSONEncode(r):sub(1,450)
+end)
+local effectsHidden=false
+local changedEffects=setmetatable({},{__mode='k'})
+local function reduce(object)
+    if object:IsA('ParticleEmitter') or object:IsA('Beam') or object:IsA('Trail') then
+        if changedEffects[object]==nil then changedEffects[object]=object.Enabled end
+        object.Enabled=false
+    end
+end
+local function restoreEffects()
+    effectsHidden=false
+    for o,value in pairs(changedEffects) do pcall(function() if o.Parent and o.Enabled==false then o.Enabled=value end end); changedEffects[o]=nil end
+end
+cleanup[#cleanup+1]=restoreEffects
+on(workspace.DescendantAdded,function(o) if effectsHidden then pcall(reduce,o) end end)
+toggle(5,'26 · Уменьшить эффекты','Частицы, следы и лучи с восстановлением',function() return effectsHidden end,function(v)
+    if not v then restoreEffects(); return end
+    effectsHidden=true; for _,o in ipairs(workspace:GetDescendants()) do pcall(reduce,o) end
+end)
+local hiddenGui=setmetatable({},{__mode='k'})
+local guiHidden=false
+local function restoreGui()
+    guiHidden=false
+    for o,value in pairs(hiddenGui) do pcall(function() if o.Parent and not o.Enabled then o.Enabled=value end end); hiddenGui[o]=nil end
+end
+cleanup[#cleanup+1]=restoreGui
+toggle(5,'27 · Скрыть интерфейс игры','ScreenGui в PlayerGui, кроме хаба',function() return guiHidden end,function(v)
+    if not v then restoreGui(); return end
+    guiHidden=true
+    for _,o in ipairs(pg:GetChildren()) do if o~=gui and o:IsA('ScreenGui') then hiddenGui[o]=o.Enabled; o.Enabled=false end end
+end)
+local userScale,opacity=100,0
+local fit
+numeric(5,'Интервал действий, секунды','interval',3,2,60)
+numeric(5,'Максимум итераций за запуск','maxCalls',30,1,1000)
+field(5,'28 · Размер меню, 70–130%','100',function(s)
+    local n=tonumber(s); assert(n and n>=70 and n<=130,'Размер 70–130'); userScale=n; fit()
+end)
+field(5,'Прозрачность меню, 0–60%','0',function(s)
+    local n=tonumber(s); assert(n and n>=0 and n<=60,'Прозрачность 0–60'); opacity=n; panel.BackgroundTransparency=n/100
+end)
+local env=type(getgenv)=='function' and getgenv() or _G
+local wf=type(writefile)=='function' and writefile or env.writefile
+local rf=type(readfile)=='function' and readfile or env.readfile
+local CONFIG_PATH='AeroPixelSettings_v2.json'
+action(5,'29 · Сохранить настройки','Без автоматического запуска действий','Сохранить',function()
+    assert(type(wf)=='function','writefile недоступен')
+    wf(CONFIG_PATH,Http:JSONEncode({schema=2,config=ready().cfg,userScale=userScale,opacity=opacity}))
+    return 'Настройки сохранены в '..CONFIG_PATH
+end)
+action(5,'Загрузить настройки','Активные действия сначала остановятся','Загрузить',function()
+    assert(type(rf)=='function','readfile недоступен')
+    local saved=Http:JSONDecode(rf(CONFIG_PATH)); assert(type(saved)=='table' and saved.schema==2 and type(saved.config)=='table','Формат настроек не поддерживается')
+    local E=ready(); E:stop()
+    for key,value in pairs(saved.config) do
+        if type(E.cfg[key])==type(value) and key~='retries' and key~='winLimit' then
+            if type(value)=='number' then assert(value==value and value>=0 and value<=100000000,'Повреждённое числовое поле') end
+            E.cfg[key]=value
+        end
+    end
+    E.cfg.interval=math.clamp(E.cfg.interval,2,60); E.cfg.maxCalls=math.clamp(math.floor(E.cfg.maxCalls),1,1000)
+    userScale=math.clamp(tonumber(saved.userScale) or 100,70,130)
+    opacity=math.clamp(tonumber(saved.opacity) or 0,0,60); panel.BackgroundTransparency=opacity/100; fit()
+    for key,box in pairs(configFields) do box.Text=tostring(E.cfg[key]) end
+    heroBox.Text=E.cfg.hero; targetBox.Text=E.cfg.target
+    bannerButton.Text=E.cfg.banner~='' and E.cfg.banner or 'Выбрать'
+    return 'Настройки загружены. Автоматизация выключена'
+end)
+action(5,'30 · Остановить всё','Отменяет циклы и свой storyAuto','СТОП',function() ready():stop() end)
+local debugText=information(5,'Проверка адаптера…',130)
+action(5,'Показать параметры и журнал','Текущие значения после загрузки профиля','Показать',function()
+    debugText.Text=table.concat(ready().log,'\n'):sub(-700)
+end)
+action(5,'Досбор 3 модулей','Для офлайн-наград и XP-прокачки','Собрать',function()
+    assert(type(wf)=='function','writefile недоступен')
+    local decoder=type(decompile)=='function' and decompile or env.decompile
+    assert(type(decoder)=='function','decompile недоступен')
+    local names={'Client.UI','Client.Screens.LevelUI','Client.Screens.BannerUI.Flair'}
+    local out={'-- Aero source supplement | placeVersion '..tostring(game.PlaceVersion)}
+    local total=0
+    for _,path in ipairs(names) do
+        if not alive then return end
+        notify('Досбор / '..path)
+        local object=RS
+        for part in path:gmatch('[^.]+') do object=object and object:FindFirstChild(part) end
+        if object and object:IsA('ModuleScript') then
+            local ok,text=pcall(decoder,object)
+            if ok and type(text)=='string' and text~='' then
+                total=total+#text
+                assert(total<=4*1024*1024,'Досбор превысил 4 МБ')
+                out[#out+1]='-- MODULE '..path..'\n'..text
+            else out[#out+1]='-- MODULE ERROR '..path..' / '..tostring(text) end
+        else out[#out+1]='-- MISSING '..path end
+        task.wait()
+    end
+    local file='AeroMissing_'..tostring(game.PlaceVersion)..'_'..Http:GenerateGUID(false)..'.txt'
+    wf(file,table.concat(out,'\n\n'))
+    local clip=type(setclipboard)=='function' and setclipboard or env.setclipboard
+    if type(clip)=='function' then pcall(clip,file) end
+    debugText.Text='Сохранён досбор / '..file
+    return 'Пришли файл '..file
+end)
+local drag,placed
+local function clampAt(x,y)
+    panel.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,host.AbsoluteSize.X-480*scale.Scale)),math.clamp(y,0,math.max(0,host.AbsoluteSize.Y-500*scale.Scale)))
+end
+fit=function()
+    local size=host.AbsoluteSize
+    if size.X<=0 or size.Y<=0 then return end
+    scale.Scale=math.max(0.1,math.min(userScale/100,(size.X-16)/480,(size.Y-16)/500))
+    if not placed then placed=true; clampAt((size.X-480*scale.Scale)/2,(size.Y-500*scale.Scale)/2)
+    else clampAt(panel.Position.X.Offset,panel.Position.Y.Offset) end
+end
+on(header.InputBegan,function(input)
+    if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
+        drag={input=input,start=input.Position,x=panel.Position.X.Offset,y=panel.Position.Y.Offset}
+    end
+end)
+on(Input.InputChanged,function(input)
+    if drag and (input==drag.input or (drag.input.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then
+        local delta=input.Position-drag.start; clampAt(drag.x+delta.X,drag.y+delta.Y)
+    end
+end)
+on(Input.InputEnded,function(input) if drag and input==drag.input then drag=nil end end)
+on(Input.WindowFocusReleased,function() drag=nil end)
+on(host:GetPropertyChangedSignal('AbsoluteSize'),fit)
+fit()
+-- Resolve observed modules. Never initialize the game's PlayerData twice.
+local function getModule(path)
+    local object=RS
+    for part in path:gmatch('[^.]+') do object=object and object:FindFirstChild(part) end
+    assert(object and object:IsA('ModuleScript'),'Модуль отсутствует / '..path)
+    local value=require(object); assert(type(value)=='table','Неверный интерфейс / '..path); return value
+end
+local function startup()
+    notify('Подключение к данным игры…')
+    modules={Defs=getModule('Shared.Defs'),Story=getModule('Shared.Story'),Crests=getModule('Shared.Crests'),
+        Meta=getModule('Shared.Meta'),Equip=getModule('Shared.Equip'),Player=getModule('Client.PlayerData'),Clock=getModule('Shared.ServerClock')}
+    assert(type(modules.Player.Get)=='function' and type(modules.Player.IsLoaded)=='function','PlayerData API изменился')
+    assert(modules.Player.IsLoaded(),'Данные игры ещё не загружены. Перезапусти хаб после загрузки')
+    local remotes=RS:FindFirstChild('Remotes'); assert(remotes,'Нет ReplicatedStorage.Remotes')
+    local function call(name,...)
+        local remote=remotes:FindFirstChild(name); assert(remote and remote:IsA('RemoteFunction'),'Не найден RemoteFunction / '..name)
+        return remote:InvokeServer(...)
+    end
+    local function event(name,...)
+        local remote=remotes:FindFirstChild(name); assert(remote and remote:IsA('RemoteEvent'),'Не найден RemoteEvent / '..name)
+        remote:FireServer(...)
+    end
+    local flair=getModule('Client.Screens.BannerUI.Flair')
+    local tier=getModule('Client.Screens.BannerUI.Tier')
+    local function roll(n,id)
+        assert(type(flair.Wiring)=='function','Нет интерфейса BannerUI.Flair.Wiring')
+        local wiring=flair.Wiring(); assert(type(wiring)=='table' and type(wiring.roll)=='function','Игра ещё не подключила призыв')
+        return wiring.roll(n,id)
+    end
+    local E=createEngine({data=modules.Player.Get,call=call,event=event,roll=roll,tier=tier.Get,defs=modules.Defs,
+        story=modules.Story,crests=modules.Crests,meta=modules.Meta,equip=modules.Equip,
+        serverNow=modules.Clock.Now,now=os.clock,spawn=task.spawn,wait=task.wait})
+    if not alive then E:close(); return end
+    engine=E; E.onMessage=notify
+    E:snapshot()
+    local battle=remotes:FindFirstChild('Battle')
+    if battle and battle:IsA('RemoteEvent') then on(battle.OnClientEvent,function(kind,data) execute(function() E:result(kind,data) end) end)
+    else E:message('Нет Battle — счётчик сюжетных побед и повтор недоступны') end
+    debugText.Text='Place version / '..game.PlaceVersion..'\nИсходники / v941 и v947\nОфлайн-сбор не реализован\nИстория — только новые герои\nПризывы используют текущий luck tier игры'
+    local elapsed=0
+    local awakened,notified={},{ }
+    on(Run.Heartbeat,function(dt)
+        if not alive then return end
+        E:tick(); elapsed=elapsed+dt
+        if elapsed<1 then return end
+        elapsed=0
+        local ok,err=pcall(function()
+            local s=E:snapshot()
+            statistics.Text=string.format('21 · Сессия %02d:%02d\n22 · Сюжет: побед %d / поражений %d\n23 · Gems %d (изменение/час %+.0f)\nOre %d (изменение/час %+.0f)\nВызовов %d',math.floor(s.seconds/60),math.floor(s.seconds%60),E.wins,E.losses,s.gems,s.gemRate,s.ore,s.oreRate,E.calls)
+            history.Text='24 · Новые герои при призыве\n'..table.concat(E.history,'\n'):sub(-600)
+            goalLabel.Text=string.format('25 · Цель %d / %d gems (%.1f%%)',s.gems,E.cfg.goal,math.min(100,s.gems/math.max(1,E.cfg.goal)*100))
+            local d=E:data()
+            if E.cfg.awakeningNotice then
+                for k in pairs(d.owned) do
+                    if modules.Defs.CanAwaken(d,k) and not awakened[k] then awakened[k]=true; E:message('Готов к пробуждению / '..k) end
+                end
+            end
+            if E.cfg.rewardNotice then
+                for k,v in pairs(modules.Meta.Claimable(d)) do
+                    if v and not notified[k] then E:message('Доступна награда / '..k) end
+                    notified[k]=v
+                end
+            end
+            for _,paint in ipairs(paints) do paint() end
+        end)
+        if not ok then notify(err) end
+    end)
+    notify(game.PlaceVersion==947 and 'Адаптер загружен. Автоматизация выключена' or ('Версия места '..game.PlaceVersion..' отличается от дампа v947. Совместимость не проверена'))
+end
+execute(startup)
+-- END UI
