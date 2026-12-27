@@ -1,11 +1,11 @@
--- Aero Pixel Hub 2.0.0
+-- Aero Pixel Hub 2.1.0
 -- Source evidence from client dumps of place versions 941 and 947.
 -- No offsets, signatures or guessed remote names are used.
 -- BEGIN ENGINE: isolated from rendering for repeatable tests.
 local function createEngine(D)
     local E = {
         cfg = {interval=3, maxCalls=30, gemFloor=0, tokenFloor=0, summonBudget=1000,
-            crestBudget=20, target='', hero='', banner='', stage=1, difficulty=1,
+            crestBudget=20, scroll='', scrollBudget=20, scrollFloor=0, levelTarget=0, target='', hero='', banner='', stage=1, difficulty=1,
             winLimit=0, slot=1, rarity=1, goal=10000, stopTarget=true, retries=false,
             awakeningNotice=false, rewardNotice=false, wishlist={}},
         jobs={}, history={}, log={}, wins=0, losses=0, calls=0, closed=false,
@@ -93,7 +93,7 @@ local function createEngine(D)
         if self.jobs[name] then self.jobs[name]=nil; self:message(name..' остановлен'); return end
         local j={n=0,spent=0,next=0,startGems=tonumber(self:data().gems) or 0,startTokens=tonumber(self:data().crestTokens) or 0}
         if name=='summon' then
-            assert(D.roll,'Функция призыва игры не найдена')
+            assert(type(D.tierId)=='function','Не найден интерфейс luck tier')
             assert(self.cfg.banner~='', 'Выбери баннер')
             local tier=D.tier()
             assert(type(tier)=='table','Не удалось определить стоимость выбранного luck tier')
@@ -101,7 +101,13 @@ local function createEngine(D)
             for _,b in ipairs(D.defs.Banners) do if b.id==self.cfg.banner then found=b end end
             assert(found and D.defs.BannerLive(found,D.serverNow()),'Баннер сейчас недоступен')
             j.banner=found
-        elseif name=='crest' or name=='dupe' then j.hero=self:hero()
+        elseif name=='crest' or name=='dupe' or name=='xp' then
+            j.hero=self:hero()
+            if name=='xp' then
+                j.scroll=self.cfg.scroll
+                assert(D.balance.ScrollById[j.scroll],'Выбери тип XP-свитка')
+                j.startScroll=tonumber((self:data().scrolls or {})[j.scroll]) or 0
+            end
         end
         self.jobs[name]=j
         self:message(name..' запущен')
@@ -140,9 +146,39 @@ local function createEngine(D)
         elseif name=='guild' then
             local view=self:call('Guild','view')
             if not view.checked then self:call('Guild','checkin') end
+        elseif name=='guildpass' then
+            local view=self:call('Guild','view')
+            local pass=view.pass
+            if type(pass)=='table' and not pass.paused then
+                assert(type(pass.tier)=='number' and type(pass.fr)=='number' and type(pass.pr)=='number','Неизвестный формат Guild.pass')
+                local found=false
+                for tier=1,math.min(math.floor(pass.tier),D.guild.PassTiers) do
+                    local bit=2^(tier-1)
+                    if math.floor(pass.fr/bit)%2==0 then
+                        self:call('Guild','pass','claim',tier,false); found=true; break
+                    elseif pass.paid and pass.paidOn and math.floor(pass.pr/bit)%2==0 then
+                        self:call('Guild','pass','claim',tier,true); found=true; break
+                    end
+                end
+                if not found then self:message('Доступных наград гильдейского пропуска нет') end
+            end
         elseif name=='retry' then self:call('Story','retry',nil,nil); self.jobs[name]=nil
         elseif name=='dupe' then
             self:call('Level','dupe',j.hero)
+        elseif name=='xp' then
+            local d=self:data()
+            assert((d.owned or {})[j.hero]~=nil,'Герой больше недоступен')
+            local level,cap=D.defs.LevelOf(d,j.hero)
+            local target=self.cfg.levelTarget>0 and math.min(self.cfg.levelTarget,cap) or cap
+            if level>=target then self.jobs[name]=nil; self:message('Достигнут целевой уровень '..level); return end
+            local available=math.min(tonumber((d.scrolls or {})[j.scroll]) or 0,j.startScroll-j.spent)
+            assert(available-1>=self.cfg.scrollFloor,'Достигнут остаток XP-свитков')
+            assert(j.spent+1<=self.cfg.scrollBudget,'Достигнут бюджет XP-свитков')
+            -- One scroll per request keeps budget accounting exact, including near the level cap.
+            local reply=self:call('Level','scroll',j.hero,j.scroll,1)
+            assert(type(reply.used)=='number' and reply.used==1,'Неизвестное количество использованных свитков. Цикл остановлен')
+            j.spent=j.spent+reply.used
+            if D.waitForData then D.waitForData() end
         elseif name=='crest' then
             local d=self:data()
             assert(not d.crestPending,'Есть невыбранный crest — сначала оставь или замени его в игре')
@@ -169,25 +205,23 @@ local function createEngine(D)
             assert(type(cost)=='number' and cost>0,'Не удалось проверить цену призыва')
             assert(j.spent+cost<=self.cfg.summonBudget,'Достигнут бюджет призыва')
             assert(math.min(tonumber(d.gems) or 0,j.startGems-j.spent)-cost>=self.cfg.gemFloor,'Достигнут остаток gems')
-            local before={}; for key in pairs(d.owned) do before[key]=true end
-            local beforeGems=d.gems
-            local token=self.generation
-            D.roll(1,j.banner.id)
-            -- Reserve full quoted cost even if income arrives at the same time.
+            local tierId=D.tierId()
+            assert(type(tierId)=='string' and tier.id==tierId,'Luck tier изменился во время расчёта цены')
+            assert(D.defs.BannerLive(j.banner,D.serverNow()),'Баннер завершился')
+            local gap=D.defs.SummonWait(1)
+            assert(type(gap)=='number' and gap>=0,'Неизвестный интервал призыва')
+            local reply=self:call('Roll',1,j.banner.id,nil,nil,tierId)
             j.spent=j.spent+cost
-            local deadline=D.now()+10
-            local observed=false
-            repeat
-                if self.closed or token~=self.generation or self.jobs[name]~=j then return end
-                local current=self:data()
-                if current.gems~=beforeGems then observed=true end
-                for key in pairs(current.owned) do
-                    if not before[key] then self:addHistory('Новый герой / '..key); observed=true; before[key]=true end
-                end
-                if observed then break end
-                D.wait(0.1)
-            until D.now()>=deadline
-            assert(observed,'Нет обновления данных после призыва. Автопризыв остановлен')
+            assert(type(reply.results)=='table' and #reply.results>0,'Нет списка результатов в ответе Roll')
+            local hit=false
+            for _,item in ipairs(reply.results) do
+                assert(type(item)=='table' and type(item.key)=='string' and D.defs.Chars[item.key],'Неизвестный формат результата Roll')
+                self:addHistory('Выпадение / '..item.key)
+                if self.cfg.target~='' and item.key==self.cfg.target then hit=true end
+            end
+            j.next=D.now()+math.max(self.cfg.interval,gap)
+            if hit and self.cfg.stopTarget then self.jobs[name]=nil; self:message('Выпал нужный герой / '..self.cfg.target) end
+            if D.waitForData then D.waitForData() end
         else error('Неизвестное действие '..name) end
         j.n=j.n+1
         if j.n>=self.cfg.maxCalls then self.jobs[name]=nil; self:message(name..' — лимит итераций') end
@@ -197,7 +231,7 @@ local function createEngine(D)
         for name,j in pairs(self.jobs) do
             if D.now()>=j.next then
                 self.busy=true
-                j.next=D.now()+((name=='daily' or name=='quests' or name=='guild') and 60 or self.cfg.interval)
+                j.next=D.now()+((name=='daily' or name=='quests' or name=='guild' or name=='guildpass') and 60 or self.cfg.interval)
                 local token=self.generation
                 D.spawn(function()
                     local ok,err=pcall(function() self:step(name,j) end)
@@ -262,7 +296,7 @@ make('UIGradient',panel,{Color=ColorSequence.new(Color3.fromRGB(50,40,75),C.bg),
 local scale=make('UIScale',panel,{Scale=1})
 local header=make('Frame',panel,{Size=UDim2.fromOffset(350,68),BackgroundTransparency=1,Active=true})
 local title=label(header,'AERO / PIXEL',UDim2.fromOffset(20,10),UDim2.fromOffset(320,30),24); title.Font=Enum.Font.GothamBold
-label(header,'GAME ADAPTER 2.0  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
+label(header,'GAME ADAPTER 2.1  •  SOURCE v941 / v947',UDim2.fromOffset(21,43),UDim2.fromOffset(330,18),10,C.muted)
 local mini=button(panel,'−',UDim2.fromOffset(372,18),UDim2.fromOffset(38,38))
 local close=button(panel,'×',UDim2.fromOffset(420,18),UDim2.fromOffset(38,38))
 local bubble=button(host,'AERO',UDim2.fromOffset(12,90),UDim2.fromOffset(76,46)); bubble.Visible=false
@@ -313,7 +347,7 @@ end
 local function information(page,text,height)
     local r=row(page,height or 72)
     local l=label(r,text,UDim2.fromOffset(12,8),UDim2.new(1,-24,1,-16),11,C.muted)
-    l.TextWrapped=true; l.TextYAlignment=Enum.TextYAlignment.Top
+    l.TextWrapped=true; l.TextYAlignment=Enum.TextYAlignment.Top; r.ClipsDescendants=true
     return l
 end
 local paints={}
@@ -380,7 +414,7 @@ bannerButton=action(2,'06 · Выбор баннера','Только дейст
     local index=1; for i,id in ipairs(live) do if id==E.cfg.banner then index=i%#live+1 end end
     E.cfg.banner=live[index]; bannerButton.Text=E.cfg.banner; return 'Баннер / '..E.cfg.banner
 end)
-action(2,'Автопризыв x1','Текущий luck tier игры; есть бюджет','Старт/стоп',function() ready():begin('summon') end)
+action(2,'Автопризыв x1','Roll x1; текущий luck tier; есть бюджет','Старт/стоп',function() ready():begin('summon') end)
 local targetBox=field(2,'07 · Герой для остановки, внутренний ID','',function(s)
     assert(s=='' or modules.Defs.Chars[s],'Неизвестный ID героя'); ready().cfg.target=s
 end)
@@ -399,7 +433,21 @@ action(2,'09 · Избранные герои','Локальный список 
 numeric(2,'10 · Слот команды','slot',1,1,20)
 action(2,'Сохранить текущую команду','Использует TeamSave','Сохранить',function() ready():saveTeam(); return 'Сохранение команды отправлено' end)
 action(2,'Применить слот','Использует TeamSlot','Применить',function() ready():loadTeam(); return 'Смена команды отправлена' end)
-action(2,'11 · Улучшать дубликатами','Level(dupe, hero). Не расходует XP-свитки','Старт/стоп',function() ready():begin('dupe') end)
+local scrollButton
+scrollButton=action(2,'11 · Тип XP-свитка','Листает свитки, которые есть в сумке','Выбрать',function()
+    local E=ready(); local keys={}
+    for _,scroll in ipairs(modules.Balance.Scrolls) do
+        if (tonumber((E:data().scrolls or {})[scroll.id]) or 0)>0 then keys[#keys+1]=scroll.id end
+    end
+    assert(#keys>0,'В сумке нет XP-свитков')
+    local index=1; for i,id in ipairs(keys) do if id==E.cfg.scroll then index=i%#keys+1 end end
+    E.cfg.scroll=keys[index]; scrollButton.Text=keys[index]; return modules.Balance.ScrollById[keys[index]].name
+end)
+numeric(2,'Целевой уровень, 0 = максимум героя','levelTarget',0,0,10000)
+numeric(2,'12 · Бюджет XP-свитков за запуск','scrollBudget',20,0,1000000)
+numeric(2,'Минимальный остаток XP-свитков','scrollFloor',0,0,1000000)
+action(2,'Прокачка XP-свитками','По одному свитку до цели или лимита','Старт/стоп',function() ready():begin('xp') end)
+action(2,'Улучшать дубликатами','Level(dupe, hero). Не расходует XP-свитки','Старт/стоп',function() ready():begin('dupe') end)
 numeric(2,'12 · Минимальный остаток crest tokens','tokenFloor',0,0,1000000)
 numeric(2,'Бюджет переброса crest tokens','crestBudget',20,0,1000000)
 local gearA=field(2,'13 · ID первого предмета','',function() end)
@@ -416,11 +464,20 @@ toggle(2,'15 · Готовность пробуждения','Уведомляе
 action(2,'Пробудить выбранного героя','Проверяет Defs.CanAwaken, тратит материалы','Пробудить',function() ready():awaken(); return 'Сервер подтвердил пробуждение' end)
 action(3,'16 · Ежедневная награда','Проверка готовности раз в 60 секунд','Старт/стоп',function() ready():begin('daily') end)
 action(3,'17 · Задания и достижения','Claim(all) при готовности','Старт/стоп',function() ready():begin('quests') end)
-information(3,'18 · Офлайн-награды\nОтдельного вызова в полученных исходниках нет. Автосбор не реализован.',76)
+information(3,'18 · Офлайн-награды\nНайдено открытие окна. Отдельная операция сбора ещё не подтверждена.',76)
+action(3,'Показать офлайн-награду','Открывает игровое окно Menus.Offline','Открыть',function()
+    assert(ready():data().offline,'В данных игрока нет ожидающей офлайн-награды')
+    local root=RS:FindFirstChild('Client'); local screens=root and root:FindFirstChild('Screens')
+    assert(screens,'Нет модуля Screens')
+    local api=require(screens); assert(type(api)=='table' and type(api.Use)=='function','Screens API изменился')
+    local menus=api.Use('Menus'); assert(type(menus)=='table' and type(menus.Offline)=='function','Menus.Offline недоступен')
+    menus.Offline(); return 'Открыто окно офлайн-награды. Сбор не подтверждён'
+end)
 action(3,'19 · Гильдейская отметка','Guild(view), затем checkin при доступности','Старт/стоп',function() ready():begin('guild') end)
+action(3,'Гильдейский пропуск','Берёт доступные награды; ничего не покупает','Старт/стоп',function() ready():begin('guildpass') end)
 toggle(3,'20 · Доступные награды','По Shared.Meta.Claimable',function() return engine and engine.cfg.rewardNotice end,function(v) ready().cfg.rewardNotice=v end)
 local statistics=information(4,'21–23 · Сессия, сюжетные победы и ресурсы/час\nОжидание данных игрока…',140)
-local history=information(4,'24 · Новые герои во время призыва\nИстория пуста. Повторные выпадения здесь не учитываются.',120)
+local history=information(4,'24 · Результаты призывов хаба\nИстория пуста. Повторные выпадения учитываются.',120)
 numeric(4,'25 · Цель по текущему количеству gems','goal',10000,1,100000000)
 local goalLabel=information(4,'Цель / —',44)
 local worldStatus=information(4,'Мировой босс / нажми «Обновить»',90)
@@ -492,6 +549,7 @@ action(5,'Загрузить настройки','Активные действ�
     for key,box in pairs(configFields) do box.Text=tostring(E.cfg[key]) end
     heroBox.Text=E.cfg.hero; targetBox.Text=E.cfg.target
     bannerButton.Text=E.cfg.banner~='' and E.cfg.banner or 'Выбрать'
+    scrollButton.Text=E.cfg.scroll~='' and E.cfg.scroll or 'Выбрать'
     return 'Настройки загружены. Автоматизация выключена'
 end)
 action(5,'30 · Остановить всё','Отменяет циклы и свой storyAuto','СТОП',function() ready():stop() end)
@@ -499,11 +557,11 @@ local debugText=information(5,'Проверка адаптера…',130)
 action(5,'Показать параметры и журнал','Текущие значения после загрузки профиля','Показать',function()
     debugText.Text=table.concat(ready().log,'\n'):sub(-700)
 end)
-action(5,'Досбор 3 модулей','Для офлайн-наград и XP-прокачки','Собрать',function()
+action(5,'Досбор офлайн-окна','Только Menus и Menus.Loot','Собрать',function()
     assert(type(wf)=='function','writefile недоступен')
     local decoder=type(decompile)=='function' and decompile or env.decompile
     assert(type(decoder)=='function','decompile недоступен')
-    local names={'Client.UI','Client.Screens.LevelUI','Client.Screens.BannerUI.Flair'}
+    local names={'Client.Screens.Menus','Client.Screens.Menus.Loot'}
     local out={'-- Aero source supplement | placeVersion '..tostring(game.PlaceVersion)}
     local total=0
     for _,path in ipairs(names) do
@@ -521,7 +579,7 @@ action(5,'Досбор 3 модулей','Для офлайн-наград и XP
         else out[#out+1]='-- MISSING '..path end
         task.wait()
     end
-    local file='AeroMissing_'..tostring(game.PlaceVersion)..'_'..Http:GenerateGUID(false)..'.txt'
+    local file='AeroOffline_'..tostring(game.PlaceVersion)..'_'..Http:GenerateGUID(false)..'.txt'
     wf(file,table.concat(out,'\n\n'))
     local clip=type(setclipboard)=='function' and setclipboard or env.setclipboard
     if type(clip)=='function' then pcall(clip,file) end
@@ -562,7 +620,7 @@ local function getModule(path)
 end
 local function startup()
     notify('Подключение к данным игры…')
-    modules={Defs=getModule('Shared.Defs'),Story=getModule('Shared.Story'),Crests=getModule('Shared.Crests'),
+    modules={Balance=getModule('Shared.Balance'),Guild=getModule('Shared.Guild'),Defs=getModule('Shared.Defs'),Story=getModule('Shared.Story'),Crests=getModule('Shared.Crests'),
         Meta=getModule('Shared.Meta'),Equip=getModule('Shared.Equip'),Player=getModule('Client.PlayerData'),Clock=getModule('Shared.ServerClock')}
     assert(type(modules.Player.Get)=='function' and type(modules.Player.IsLoaded)=='function','PlayerData API изменился')
     assert(modules.Player.IsLoaded(),'Данные игры ещё не загружены. Перезапусти хаб после загрузки')
@@ -575,14 +633,9 @@ local function startup()
         local remote=remotes:FindFirstChild(name); assert(remote and remote:IsA('RemoteEvent'),'Не найден RemoteEvent / '..name)
         remote:FireServer(...)
     end
-    local flair=getModule('Client.Screens.BannerUI.Flair')
     local tier=getModule('Client.Screens.BannerUI.Tier')
-    local function roll(n,id)
-        assert(type(flair.Wiring)=='function','Нет интерфейса BannerUI.Flair.Wiring')
-        local wiring=flair.Wiring(); assert(type(wiring)=='table' and type(wiring.roll)=='function','Игра ещё не подключила призыв')
-        return wiring.roll(n,id)
-    end
-    local E=createEngine({data=modules.Player.Get,call=call,event=event,roll=roll,tier=tier.Get,defs=modules.Defs,
+    local E=createEngine({data=modules.Player.Get,call=call,event=event,tier=tier.Get,tierId=tier.Id,defs=modules.Defs,
+        balance=modules.Balance,guild=modules.Guild,waitForData=modules.Player.WaitForReplyData,
         story=modules.Story,crests=modules.Crests,meta=modules.Meta,equip=modules.Equip,
         serverNow=modules.Clock.Now,now=os.clock,spawn=task.spawn,wait=task.wait})
     if not alive then E:close(); return end
@@ -591,7 +644,7 @@ local function startup()
     local battle=remotes:FindFirstChild('Battle')
     if battle and battle:IsA('RemoteEvent') then on(battle.OnClientEvent,function(kind,data) execute(function() E:result(kind,data) end) end)
     else E:message('Нет Battle — счётчик сюжетных побед и повтор недоступны') end
-    debugText.Text='Place version / '..game.PlaceVersion..'\nИсходники / v941 и v947\nОфлайн-сбор не реализован\nИстория — только новые герои\nПризывы используют текущий luck tier игры'
+    debugText.Text='Place version / '..game.PlaceVersion..'\nИсходники / v941 и v947\nОфлайн-сбор не реализован\nИстория — результаты ответов Roll\nПризывы используют текущий luck tier игры'
     local elapsed=0
     local awakened,notified={},{ }
     on(Run.Heartbeat,function(dt)
@@ -602,7 +655,7 @@ local function startup()
         local ok,err=pcall(function()
             local s=E:snapshot()
             statistics.Text=string.format('21 · Сессия %02d:%02d\n22 · Сюжет: побед %d / поражений %d\n23 · Gems %d (изменение/час %+.0f)\nOre %d (изменение/час %+.0f)\nВызовов %d',math.floor(s.seconds/60),math.floor(s.seconds%60),E.wins,E.losses,s.gems,s.gemRate,s.ore,s.oreRate,E.calls)
-            history.Text='24 · Новые герои при призыве\n'..table.concat(E.history,'\n'):sub(-600)
+            history.Text='24 · Результаты призывов хаба\n'..table.concat(E.history,'\n'):sub(-600)
             goalLabel.Text=string.format('25 · Цель %d / %d gems (%.1f%%)',s.gems,E.cfg.goal,math.min(100,s.gems/math.max(1,E.cfg.goal)*100))
             local d=E:data()
             if E.cfg.awakeningNotice then
@@ -620,7 +673,7 @@ local function startup()
         end)
         if not ok then notify(err) end
     end)
-    notify(game.PlaceVersion==947 and 'Адаптер загружен. Автоматизация выключена' or ('Версия места '..game.PlaceVersion..' отличается от дампа v947. Совместимость не проверена'))
+    notify((game.PlaceVersion==941 or game.PlaceVersion==947) and 'Адаптер загружен. Автоматизация выключена' or ('Версия места '..game.PlaceVersion..' отличается от дампов v941/v947. Совместимость не проверена'))
 end
 execute(startup)
 -- END UI
