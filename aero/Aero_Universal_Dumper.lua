@@ -1,6 +1,6 @@
--- Aero Universal Dumper 1.2.0 | client snapshot | no external dependencies
+-- Aero Universal Dumper 1.2.1 | client snapshot | no external dependencies
 -- Does not call remotes, teleport, load external code, or execute dumped scripts.
-local VERSION = '1.2.0'
+local VERSION = '1.2.1'
 local function buildEngine(api)
     local E = {}
     local groups = {
@@ -56,7 +56,9 @@ local function buildEngine(api)
     local function safe(f,...) local ok,v=pcall(f,...); if ok then return v end end
     local function isA(o,c) return safe(function() return o:IsA(c) end)==true end
     local function esc(s)
-        return (tostring(s):gsub('[%z\1-\8\11\12\14-\31]',''):gsub('&','&amp;'):gsub('<','&lt;'):gsub('>','&gt;'):gsub('"','&quot;'):gsub("'",'&apos;'))
+        s=tostring(s)
+        if utf8 and utf8.len then local ok,n=pcall(utf8.len,s); if not ok or not n then s=E.jsonSafe(s) end end
+        return (s:gsub('[%z\1-\8\11\12\14-\31]',''):gsub('&','&amp;'):gsub('<','&lt;'):gsub('>','&gt;'):gsub('"','&quot;'):gsub("'",'&apos;'))
     end
     local function num(n) if n~=n then return 'NAN' elseif n==math.huge then return 'INF' elseif n==-math.huge then return '-INF' end return string.format('%.17g',n) end
     local function tag(t,n,v) return '<'..t..' name="'..esc(n)..'">'..v..'</'..t..'>' end
@@ -105,6 +107,85 @@ local function buildEngine(api)
         if result.ok and type(result.value)=='string' and #result.value>0 then return result.value,'decompiled' end
         return nil,'decompile_failed'
     end
+    -- JSON accepts finite numbers, valid UTF-8 and acyclic tables only.
+    -- Keep a bounded report of every category of replacement instead of aborting a scene.
+    function E.jsonSafe(value)
+        local diagnostics={replacements=0,samples={}}
+        local active={}; local visited=0
+        local function note(path,reason)
+            diagnostics.replacements=diagnostics.replacements+1
+            if #diagnostics.samples<16 then diagnostics.samples[#diagnostics.samples+1]={path=path,reason=reason} end
+        end
+        local function text(s,path)
+            if utf8 and utf8.len then local ok,n=pcall(utf8.len,s); if ok and n then return s end end
+            local parts={}; local i=1; local changed=false
+            while i<=#s do
+                local b=s:byte(i); local count=0
+                if b<128 then count=1 elseif b>=194 and b<=223 then count=2 elseif b>=224 and b<=239 then count=3 elseif b>=240 and b<=244 then count=4 end
+                local valid=count>0 and i+count-1<=#s
+                if valid then
+                    for j=1,count-1 do local c=s:byte(i+j); if not c or c<128 or c>191 then valid=false; break end end
+                    local c=s:byte(i+1)
+                    if count==3 and ((b==224 and c<160) or (b==237 and c>=160)) then valid=false end
+                    if count==4 and ((b==240 and c<144) or (b==244 and c>=144)) then valid=false end
+                end
+                if valid then parts[#parts+1]=s:sub(i,i+count-1); i=i+count else parts[#parts+1]='\239\191\189'; i=i+1; changed=true end
+            end
+            if changed then note(path,'invalid_utf8') end
+            return table.concat(parts)
+        end
+        local clean
+        clean=function(v,path,depth)
+            visited=visited+1
+            if depth>64 or visited>250000 then note(path,'serialization_limit'); return {type='omitted',reason='serialization_limit'} end
+            local t=type(v)
+            if t=='nil' or t=='boolean' then return v end
+            if t=='number' then
+                if v~=v or v==math.huge or v==-math.huge then note(path,'nonfinite_number'); return {type='nonfinite_number',value=v~=v and 'NaN' or (v>0 and 'Infinity' or '-Infinity')} end
+                return v
+            end
+            if t=='string' then return text(v,path) end
+            if t~='table' then note(path,'unsupported_'..t); return {type=api.typeof(v),value=text(tostring(v),path)} end
+            if active[v] then note(path,'cycle'); return {type='omitted',reason='cycle'} end
+            active[v]=true
+            local result={}; local count,maxIndex,array=0,0,true
+            for k in pairs(v) do count=count+1; if type(k)~='number' or k<1 or k%1~=0 then array=false elseif k>maxIndex then maxIndex=k end end
+            array=array and count==maxIndex
+            if array then
+                for i=1,maxIndex do result[i]=clean(v[i],path..'['..i..']',depth+1) end
+            else
+                for k,x in pairs(v) do
+                    local name=type(k)=='string' and text(k,path..'.<key>') or ('['..type(k)..']'..text(tostring(k),path..'.<key>'))
+                    if result[name]~=nil then note(path,'key_collision'); local suffix=2; local base=name; repeat name=base..'#'..suffix; suffix=suffix+1 until result[name]==nil end
+                    result[name]=clean(x,path..'.'..name,depth+1)
+                end
+            end
+            active[v]=nil; return result
+        end
+        return clean(value,'$',0),diagnostics
+    end
+    function E.jsonFallback(value)
+        local function quote(s)
+            return '"'..s:gsub('[%z\1-\31\\"]',function(c)
+                if c=='"' then return '\\"' elseif c=='\\' then return '\\\\' end
+                return string.format('\\u%04x',c:byte())
+            end)..'"'
+        end
+        local encode
+        encode=function(v)
+            local t=type(v)
+            if t=='nil' then return 'null' elseif t=='boolean' then return tostring(v) elseif t=='number' then return string.format('%.17g',v) elseif t=='string' then return quote(v) end
+            local n,maxIndex,array=0,0,true
+            for k in pairs(v) do n=n+1; if type(k)~='number' or k<1 or k%1~=0 then array=false elseif k>maxIndex then maxIndex=k end end
+            array=array and n==maxIndex and n>0
+            local parts={}
+            if array then for i=1,maxIndex do parts[#parts+1]=encode(v[i]) end; return '['..table.concat(parts,',')..']' end
+            local keys={}; for k in pairs(v) do keys[#keys+1]=k end; table.sort(keys)
+            for _,k in ipairs(keys) do parts[#parts+1]=quote(k)..':'..encode(v[k]) end
+            return '{'..table.concat(parts,',')..'}'
+        end
+        return encode(value)
+    end
     function E.run(cfg,notify,cancel)
         assert(api.writefile and api.makefolder,'Нужны writefile и makefolder')
         notify=notify or function() end; cancel=cancel or function() return false end
@@ -115,7 +196,19 @@ local function buildEngine(api)
         local report={version=VERSION,placeId=tostring(api.game.PlaceId),gameId=tostring(api.game.GameId),jobId=api.game.JobId,placeVersion=api.game.PlaceVersion,mode=cfg.mode,filter=cfg.filter,
             status='collecting',objects=0,scripts=0,sources=0,sourceBytes=0,skipped=0,errors=0,unsupportedProperties=0,unreadableProperties=0,fallbackClasses=0,missingReferences=0,
             limitations={'Client-visible snapshot only; not a server backup.','Unloaded streaming regions are absent.','Terrain voxels, CSG unions and binary mesh data are not reconstructed.','Only listed readable properties are exported; attributes and tags are metadata.','Audio instances are excluded. Script and LocalScript are disabled in XML.','Mesh and texture asset references may require access permission in Studio.'},propertyGroups=groups}
-        local function json(v) return api.json(v) end
+        report.serialization={replacements=0,nativeFallbacks=0,samples={}}
+        local function json(v)
+            local cleaned,d=E.jsonSafe(v)
+            local diag=report.serialization
+            diag.replacements=diag.replacements+d.replacements
+            for _,sample in ipairs(d.samples) do if #diag.samples<16 then diag.samples[#diag.samples+1]=sample end end
+            if v==report then cleaned.serialization=E.jsonSafe(diag) end
+            local ok,encoded=pcall(api.json,cleaned)
+            if ok and type(encoded)=='string' then return encoded end
+            diag.nativeFallbacks=diag.nativeFallbacks+1
+            if v==report then cleaned.serialization=E.jsonSafe(diag) end
+            return E.jsonFallback(cleaned)
+        end
         local function checkpoint() api.writefile(dir..'/manifest.json',json(report)) end
         checkpoint()
         local nodes,ids,roots,seen={},{},{},{}
@@ -555,7 +648,7 @@ connect(start.Activated,function()
         else
             previewStatus.Text='ОШИБКА'; previewStatus.TextColor3=C.red
             runState='error'; resultHeading.Text='Экспорт остановлен ошибкой'; summary.Text='Подробности ниже и в ERROR.txt, если файл удалось записать.'; status.Text='Ошибка экспорта'; fill.BackgroundColor3=C.red; logLabel.Text=r
-            pcall(fs.writefile,output..'/ERROR.txt',r..'\nExport incomplete. See manifest.json.'); warn('[Aero Dumper] '..r)
+            pcall(fs.writefile,output..'/ERROR.txt','Aero Dumper '..VERSION..'\nStage: '..lastPhase..'\n'..r..'\nExport incomplete. See manifest.json.'); warn('[Aero Dumper] '..r)
         end
         selectTab('results')
         if closeAfter then cleanup() end
